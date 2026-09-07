@@ -1,4 +1,7 @@
 {{- if .Values.redis.enabled }}
+# Backs the redis Deployment's /data mount. storageClassName is a Value
+# rather than hardcoded "gp3" so this chart works unchanged on kind/k3d
+# (e.g. "standard"/local-path, no durability guarantee) as well as real EKS.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

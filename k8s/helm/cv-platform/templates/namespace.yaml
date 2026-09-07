@@ -1,3 +1,5 @@
+# Dedicated namespace for the CV platform - `default` is never used, so
+# RBAC, NetworkPolicies and quotas all stay scoped here (Mission 3 requirement).
 apiVersion: v1
 kind: Namespace
 metadata:

@@ -1,4 +1,8 @@
 {{- if .Values.redis.enabled }}
+# OPTIONAL / bonus cache tier - nothing in app/backend or app/worker calls it
+# today, it exists to demonstrate a PVC-backed stateful workload and is safe
+# to disable (redis.enabled: false) without breaking the app. See
+# k8s/deployment-redis.yaml for the full rationale.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

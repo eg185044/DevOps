@@ -1,3 +1,6 @@
+# Binds controller-role.yaml's namespace-scoped Role to the controller's own
+# ServiceAccount - both live in `jenkins`, so this never grants access
+# outside it (see controller-role.yaml for exactly what's granted and why).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

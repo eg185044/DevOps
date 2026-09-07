@@ -1,3 +1,8 @@
+# Separate from devops-app and jenkins: Prometheus/Grafana/Alertmanager need
+# to reach into both namespaces to scrape metrics (see the allow-
+# observability-scrape NetworkPolicies in each), but nothing in either of
+# those namespaces should be able to reach INTO here except what those
+# specific policies allow.
 apiVersion: v1
 kind: Namespace
 metadata:

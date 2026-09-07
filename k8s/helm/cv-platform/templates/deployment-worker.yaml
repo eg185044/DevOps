@@ -1,3 +1,6 @@
+# Background worker (app/worker/worker.py) - never receives traffic from
+# any Service other than in-cluster health/probe traffic and, if ever
+# needed, from backend. See k8s/deployment-worker.yaml for the full rationale.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

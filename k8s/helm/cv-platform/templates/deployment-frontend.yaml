@@ -1,3 +1,7 @@
+# Templated counterpart of k8s/deployment-frontend.yaml - see that file for
+# the full rationale (anti-affinity, tolerations, writable-dir mounts under
+# readOnlyRootFilesystem, the nginx-exporter sidecar). This is the ONLY
+# component reachable through ingress.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

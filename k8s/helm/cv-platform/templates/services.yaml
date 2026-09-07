@@ -1,3 +1,8 @@
+# The Ingress (ingress.yaml) is what actually faces the internet; this
+# Service is just how the ingress controller / other Pods reach frontend
+# Pods inside the cluster. .Values.frontend.service.type is normally
+# ClusterIP too - it's a Value (not hardcoded) only so a plain `kubectl
+# port-forward`-free local-dev override is possible without editing the template.
 apiVersion: v1
 kind: Service
 metadata:
@@ -13,10 +18,16 @@ spec:
     - name: http
       port: 80
       targetPort: http
+    # Scraped only by Prometheus (observability namespace) via the
+    # allow-observability-scrape NetworkPolicy - never exposed through the
+    # Ingress, which only ever forwards to the "http" port above.
     - name: metrics
       port: 9113
       targetPort: metrics
 ---
+# Internal-only. Never referenced by ingress.yaml - reachable only from
+# other Pods in the namespace, and once NetworkPolicies are enabled, only
+# from Pods labeled component=frontend.
 apiVersion: v1
 kind: Service
 metadata:
@@ -33,6 +44,7 @@ spec:
       port: 5000
       targetPort: http
 ---
+# Internal-only, same rationale as backend-svc: never exposed to the internet.
 apiVersion: v1
 kind: Service
 metadata:
@@ -50,6 +62,8 @@ spec:
       targetPort: http
 {{- if .Values.redis.enabled }}
 ---
+# ClusterIP is enough since there's exactly one Pod behind it - see
+# deployment-redis.yaml's note on replicas being fixed at 1.
 apiVersion: v1
 kind: Service
 metadata:

@@ -1,4 +1,8 @@
 {{- if .Values.networkPolicies.enabled }}
+# Zero-trust baseline: nothing in this namespace can receive traffic from
+# anywhere unless a more specific policy below explicitly allows it. Egress
+# is deliberately left unrestricted (see k8s/README.md "Network Security")
+# since backend/worker need outbound access to RDS, S3, SNS and DNS.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -10,6 +14,9 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress"]
 ---
+# Only the ingress controller (and other Pods in-namespace, for probes) may
+# reach frontend - adjust the namespaceSelector below if your ingress
+# controller lives elsewhere.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -32,6 +39,10 @@ spec:
         - protocol: TCP
           port: 8080
 ---
+# Backend only accepts traffic from frontend Pods (nginx's /api/ location) -
+# nothing else in-namespace, nothing outside the cluster. This is what
+# "backend is never exposed to the internet" means enforced in-cluster, on
+# top of it also having no outward-facing Service/Ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -53,6 +64,8 @@ spec:
         - protocol: TCP
           port: 5000
 ---
+# Same rationale as backend: only frontend's /worker/ proxy location may
+# reach the worker Pods.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -109,6 +122,9 @@ spec:
           port: 9113
 {{- if .Values.redis.enabled }}
 ---
+# Cache tier: only backend/worker Pods (or the cache-cleanup CronJob, which
+# runs as component=cache-cleanup itself) may talk to redis - frontend has
+# no business reaching it directly.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

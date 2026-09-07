@@ -1,3 +1,7 @@
+# Separate from devops-app (the application namespace) so Jenkins' own RBAC,
+# NetworkPolicies and resource usage never mix with the app it deploys -
+# the CD pipeline crosses this boundary deliberately and only via the
+# scoped RoleBinding in cd-deploy-rolebinding.yaml, never a shared namespace.
 apiVersion: v1
 kind: Namespace
 metadata:

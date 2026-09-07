@@ -1,3 +1,6 @@
+# Non-sensitive configuration only - DB_HOST/USERNAME/PASSWORD live in the
+# Secret (secret.yaml) instead, never here, even though both get merged
+# into the same container via envFrom in the Deployment templates.
 apiVersion: v1
 kind: ConfigMap
 metadata:

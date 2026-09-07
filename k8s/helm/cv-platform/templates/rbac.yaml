@@ -1,3 +1,10 @@
+# One ServiceAccount per Deployment. None is bound to a Kubernetes RBAC Role
+# by default (see the Role/RoleBinding at the bottom of this file) - none of
+# this application code calls the Kubernetes API, so granting API read
+# access would violate least privilege for no benefit.
+# automountServiceAccountToken: false everywhere except where a Pod actually
+# needs its own token (nowhere here) - no app container talks to the
+# Kubernetes API, only to AWS (via IRSA) or to other Pods over the network.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -14,6 +21,10 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     {{- include "cv-platform.componentLabels" (dict "context" . "component" "backend") | nindent 4 }}
+  # IRSA: the EKS Pod Identity webhook injects short-lived AWS credentials
+  # scoped to this IAM role into any Pod using this ServiceAccount - the
+  # app never carries a static AWS access key (mirrors the ec2_role IAM
+  # instance profile pattern on the Terraform/EC2 side).
   annotations:
     eks.amazonaws.com/role-arn: {{ .Values.serviceAccounts.backendIrsaRoleArn | quote }}
 automountServiceAccountToken: false
@@ -38,6 +49,11 @@ metadata:
     {{- include "cv-platform.componentLabels" (dict "context" . "component" "redis-cache") | nindent 4 }}
 automountServiceAccountToken: false
 ---
+# Not attached to any workload - meant for ad-hoc troubleshooting, e.g.
+# `kubectl run debug --rm -it --image=busybox --serviceaccount=<this>-sa -n <namespace> -- sh`.
+# This is the ONLY ServiceAccount below actually bound to the Role further
+# down, since a diagnostics shell is the one legitimate case for read-only
+# API access in this project.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -47,6 +63,10 @@ metadata:
     {{- include "cv-platform.componentLabels" (dict "context" . "component" "diagnostics") | nindent 4 }}
 {{- if .Values.rbac.enabled }}
 ---
+# Read-only, namespace-scoped, no Secrets access - a "viewer" role should
+# never be able to read Secret *values*, only that a Secret object exists.
+# No ClusterRole and no cluster-admin binding exists anywhere in this
+# project, per the assignment's "no cluster-admin for the app" rule.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

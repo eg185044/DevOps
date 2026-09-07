@@ -1,4 +1,7 @@
 {{- if .Values.redis.enabled }}
+# Nightly cache flush for the optional redis-cache tier. concurrencyPolicy:
+# Forbid (below) means a slow-to-respond redis skips the next scheduled run
+# rather than stacking overlapping runs.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

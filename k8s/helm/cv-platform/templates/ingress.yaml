@@ -1,4 +1,9 @@
 {{- if .Values.ingress.enabled }}
+# Single external entry point, routed to frontend-svc only - this is the
+# Kubernetes-path replacement for the NLB -> EC2 frontend route in
+# terraform/main.tf. Written for the ingress-nginx controller (portable
+# across EKS/kind/k3d); see k8s/README.md "Ingress" for swapping to the AWS
+# Load Balancer Controller (ingressClassName: alb) instead.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
