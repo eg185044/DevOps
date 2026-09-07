@@ -6,8 +6,10 @@ from prometheus_client import Counter, Histogram, Gauge, CONTENT_TYPE_LATEST, ge
 
 app = Flask(__name__)
 
+
 def env(name, default=""):
     return os.environ.get(name, default)
+
 
 # See app/backend/app.py for the full rationale (same pattern, same
 # cardinality rules) - kept intentionally lighter here since the worker
@@ -76,9 +78,11 @@ def health():
         "bucket": env("S3_BUCKET_NAME", "not-configured")
     })
 
+
 @app.route("/")
 def index():
     return jsonify({"service": "worker", "message": "Background worker is running"})
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(env("WORKER_PORT", "5002")))

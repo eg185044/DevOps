@@ -38,6 +38,9 @@ output "nlb_dns_name" {
   value = aws_lb.frontend_nlb.dns_name
 }
 
+# Ternary mirrors the create_rds toggle on the resource itself - when RDS is
+# skipped there is no aws_db_instance.postgres[0] to read an address from, so
+# this must not unconditionally dereference index 0.
 output "rds_endpoint" {
   value = var.create_rds ? aws_db_instance.postgres[0].address : "disabled"
 }
@@ -50,6 +53,13 @@ output "sns_topic_arn" {
   value = aws_sns_topic.events.arn
 }
 
+# This is what stitches Terraform to Ansible: everything Ansible needs to
+# know about the servers it's about to configure (private IPs, the RDS
+# endpoint, the S3 bucket, the SNS topic ARN) is rendered here in one shot
+# instead of being copy-pasted by hand after every apply.
+# `terraform output -raw ansible_inventory > ansible/inventory.ini` (see
+# ansible/run-terraform.yml) turns this straight into a ready-to-use
+# inventory file - no manual editing of IPs required.
 output "ansible_inventory" {
   value = <<EOT
 [frontend]

@@ -8,15 +8,24 @@ server {
     access_log /var/log/nginx/cv-platform-access.log;
     error_log /var/log/nginx/cv-platform-error.log;
 
+    # Static CV site (app/frontend/public/) served directly by nginx - no
+    # proxying needed for the actual page content.
     location / {
         try_files $uri $uri/ /index.html;
     }
 
+    # Used by the Ansible post-task health check in site.yml, and doubles as
+    # a manual liveness check ("is nginx itself up") separate from whether
+    # the backend/worker behind it are healthy.
     location = /health {
         add_header Content-Type text/plain;
         return 200 "frontend nginx ok\n";
     }
 
+    # Reverse-proxied to the backend EC2 instance's private IP - the backend
+    # is never reached directly by a browser, only through here (see
+    # aws_security_group.app in terraform/main.tf, which only trusts the
+    # frontend SG).
     location /api/ {
         proxy_pass http://{{ backend_private_ip }}:{{ backend_port }}/;
         proxy_http_version 1.1;

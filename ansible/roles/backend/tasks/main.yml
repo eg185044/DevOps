@@ -1,4 +1,9 @@
 ---
+# Deploys the Flask backend (app/backend/) as a Docker container - copy code,
+# render its DB/S3/SNS config, build the image, run it. Mirrors the worker
+# role one-for-one; kept as two separate roles (not one parameterized role)
+# since each has its own Dockerfile/env template.
+
 - name: Create backend app folder
   ansible.builtin.file:
     path: "{{ app_root }}/backend"
@@ -15,6 +20,9 @@
     group: ubuntu
     mode: "0644"
 
+# mode 0600: this file ends up containing DB_PASSWORD and the Flask secret
+# key (pulled from the Vault-encrypted secrets-vault.yml), so only the file
+# owner can read it - not group or world.
 - name: Render backend env file
   ansible.builtin.template:
     src: backend.env.j2
@@ -29,10 +37,19 @@
     chdir: "{{ app_root }}/backend"
   changed_when: true
 
+# Makes re-running the playbook idempotent-in-effect: without removing the
+# old container first, `docker run` with the same --name would fail on every
+# rerun once the container already exists. `|| true` so a first run (nothing
+# to remove yet) doesn't fail the task.
 - name: Remove old backend container if exists
   ansible.builtin.shell: docker rm -f erez-cv-backend || true
   changed_when: false
 
+# --env-file wires in DB_HOST/DB_NAME/DB_USERNAME/DB_PASSWORD (and
+# S3_BUCKET_NAME/SNS_TOPIC_ARN) from the rendered .env above - this is the
+# step that actually connects the running app to the RDS instance Terraform
+# created, matching the assignment's "at least one read + one write" DB
+# requirement (app/backend/app.py's /db/init and /db/events routes).
 - name: Run backend container
   ansible.builtin.command: >
     docker run -d --name erez-cv-backend --restart unless-stopped

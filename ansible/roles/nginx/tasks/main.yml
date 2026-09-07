@@ -1,4 +1,9 @@
 ---
+# Installs and configures the ONE service the assignment requires to be
+# externally reachable over HTTP. Runs directly on the host (not in a
+# container, unlike backend/worker) since it needs to bind port 80, which
+# the frontend security group opens to 0.0.0.0/0.
+
 - name: Install nginx package
   ansible.builtin.apt:
     name: nginx
@@ -23,6 +28,10 @@
     mode: "0644"
   notify: restart nginx
 
+# backend_private_ip/worker_private_ip come from the Terraform-generated
+# inventory (see terraform/outputs.tf's ansible_inventory output) - this is
+# what turns /api/ and /worker/ into reverse-proxy routes to the actual
+# backend/worker EC2 instances without hardcoding any IP in the template.
 - name: Render nginx reverse proxy configuration
   ansible.builtin.template:
     src: cv-platform.conf.j2
@@ -39,12 +48,17 @@
     state: link
   notify: restart nginx
 
+# Ubuntu's nginx package ships a default site listening on port 80 too -
+# removing it avoids it silently winning over cv-platform.conf.
 - name: Remove default nginx site
   ansible.builtin.file:
     path: /etc/nginx/sites-enabled/default
     state: absent
   notify: restart nginx
 
+# Catches a broken template (bad Jinja output, syntax typo) before nginx is
+# asked to reload it - fails the play here with a clear error instead of
+# leaving nginx down after a bad `notify: restart nginx`.
 - name: Validate nginx config
   ansible.builtin.command: nginx -t
   changed_when: false

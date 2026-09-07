@@ -1,4 +1,15 @@
 ---
+# Main playbook: configures every server Terraform created, in dependency
+# order (base packages -> app containers -> the nginx that fronts them).
+# Run as: ansible-playbook -i inventory.ini site.yml
+#
+# group_vars/secrets-vault.yml is an Ansible Vault-encrypted file (never
+# committed - see group_vars/secrets-vault.yml.example) holding the DB
+# password and Flask secret key so they never sit in plaintext in Git.
+
+# app_servers is the frontend+backend+worker group (defined in the
+# inventory) - installing Docker/base packages once here means each
+# role below doesn't have to repeat that setup.
 - name: Base configuration for all app EC2 servers
   hosts: app_servers
   become: true
@@ -11,6 +22,11 @@
       ansible.builtin.debug:
         msg: "Configuring {{ inventory_hostname }} at {{ ansible_host }}"
 
+    # A freshly-launched EC2 instance can still be running its own boot-time
+    # setup for a few seconds after SSH becomes available; installing
+    # packages before that finishes can race with apt/dpkg locks held by
+    # cloud-init. failed_when: false so this is a no-op on AMIs without
+    # cloud-init instead of failing the whole run.
     - name: Wait for cloud-init to finish when present
       ansible.builtin.command: cloud-init status --wait
       changed_when: false
@@ -25,6 +41,10 @@
       ansible.builtin.debug:
         msg: "Base completed for {{ inventory_hostname }}"
 
+# The backend role (roles/backend/tasks/main.yml) renders DB_HOST/DB_NAME/
+# DB_USERNAME/DB_PASSWORD from Terraform's rds_endpoint output plus the
+# vaulted password into the container's .env file - this is the actual wire
+# between "Terraform created an RDS instance" and "the app can talk to it".
 - name: Deploy backend API Docker microservice
   hosts: backend
   become: true
@@ -34,6 +54,9 @@
     - backend
 
   post_tasks:
+    # Polls rather than checking once immediately after `docker run`,
+    # because the Flask process inside the container needs a moment to
+    # start listening - a single immediate check would be flaky.
     - name: Test backend local health endpoint
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ backend_port }}/health"
@@ -61,6 +84,11 @@
       delay: 3
       until: worker_health.status == 200
 
+# Deployed last on purpose: it reverse-proxies to backend_private_ip and
+# worker_private_ip (see roles/nginx/templates/cv-platform.conf.j2), so those
+# two plays above need to have already run and the values need to already
+# be known (from the Terraform-generated inventory) before this config makes
+# sense to render.
 - name: Install and configure Nginx frontend role
   hosts: frontend
   become: true

@@ -1,4 +1,8 @@
 ---
+# Same pattern as roles/backend/tasks/main.yml (copy code, render env,
+# build+run container) applied to app/worker/ instead - see that file for
+# the full rationale, kept lighter here since worker has fewer moving parts.
+
 - name: Create worker app folder
   ansible.builtin.file:
     path: "{{ app_root }}/worker"
@@ -29,6 +33,7 @@
     chdir: "{{ app_root }}/worker"
   changed_when: true
 
+# || true: safe to run before the container exists yet (first deploy).
 - name: Remove old worker container if exists
   ansible.builtin.shell: docker rm -f erez-cv-worker || true
   changed_when: false

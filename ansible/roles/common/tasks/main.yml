@@ -1,4 +1,10 @@
 ---
+# Runs on every app server (frontend, backend, worker) - shared setup that
+# has nothing to do with any one service in particular.
+
+# cache_valid_time skips re-running apt-get update if it already ran within
+# the last hour, so repeated playbook runs during testing don't waste a
+# network round trip every time.
 - name: Update apt cache
   ansible.builtin.apt:
     update_cache: true
@@ -18,6 +24,10 @@
       - python3-pip
     state: present
 
+# A dedicated, login-disabled system user (not root, not ubuntu) that would
+# own the app's files/process if this were run outside Docker - kept as a
+# least-privilege placeholder even though the current backend/worker roles
+# run the app inside containers as the ubuntu user instead.
 - name: Create application user
   ansible.builtin.user:
     name: "{{ app_user }}"
@@ -25,6 +35,9 @@
     shell: /usr/sbin/nologin
     create_home: false
 
+# Parent directory the backend/worker roles copy their code into
+# ({{ app_root }}/backend, {{ app_root }}/worker) - created once here so
+# both roles can assume it already exists.
 - name: Create app root folder
   ansible.builtin.file:
     path: "{{ app_root }}"

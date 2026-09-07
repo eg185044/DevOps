@@ -1,3 +1,9 @@
+# Defaults applied to every host. Values below that read
+# "{{ x | default(...) }}" are normally overridden per-run by the [all:vars]
+# section of the inventory that Terraform generates (see
+# terraform/outputs.tf's ansible_inventory output) - the defaults here just
+# let the playbooks run without error against the static example inventory
+# or before an RDS/S3/SNS resource exists yet.
 project_name: erez-cv-devops
 app_user: appuser
 app_root: /opt/erez-cv-platform
@@ -9,6 +15,9 @@ cv_pdf_name: Erez_Glick_Cv.pdf
 aws_region: "{{ aws_region | default('eu-west-1') }}"
 backend_private_ip: "{{ backend_private_ip | default('127.0.0.1') }}"
 worker_private_ip: "{{ worker_private_ip | default('127.0.0.1') }}"
+# "disabled" mirrors terraform's create_rds toggle output - if RDS was
+# skipped, the backend gets a value that fails DB calls loudly and
+# obviously rather than a plausible-looking fake endpoint.
 rds_endpoint: "{{ rds_endpoint | default('disabled') }}"
 db_name: "{{ db_name | default('erezcv') }}"
 db_username: "{{ db_username | default('erezadmin') }}"

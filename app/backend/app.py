@@ -8,8 +8,10 @@ from prometheus_client import Counter, Histogram, Gauge, CONTENT_TYPE_LATEST, ge
 
 app = Flask(__name__)
 
+
 def env(name, default=""):
     return os.environ.get(name, default)
+
 
 # --- Prometheus instrumentation ------------------------------------------
 # /metrics is a separate endpoint from /health (liveness/readiness) - it is
@@ -93,6 +95,7 @@ def metrics():
 def health():
     return jsonify({"service": "backend", "status": "ok", "time": datetime.datetime.utcnow().isoformat() + "Z"})
 
+
 @app.route("/cv")
 def cv():
     CV_VIEWS.inc()
@@ -103,11 +106,21 @@ def cv():
         "s3_bucket": env("S3_BUCKET_NAME"),
     })
 
+
+# --- Database (RDS PostgreSQL) -------------------------------------------
+# DB_HOST/DB_NAME/DB_USERNAME/DB_PASSWORD arrive via the container's
+# .env file, rendered by Ansible from Terraform's rds_endpoint output plus
+# the vaulted password (ansible/roles/backend/templates/backend.env.j2) -
+# nothing here is hardcoded, so the same image works against any environment.
 def db_connect():
     return psycopg2.connect(
         host=env("DB_HOST"), dbname=env("DB_NAME"), user=env("DB_USERNAME"), password=env("DB_PASSWORD"), port=5432
     )
 
+
+# Creates the table on first call (idempotent via IF NOT EXISTS, so this is
+# safe to hit repeatedly) and performs the write half of the assignment's
+# "at least one write and one read against the DB" requirement.
 @app.route("/db/init")
 def db_init():
     conn = db_connect()
@@ -125,6 +138,10 @@ def db_init():
     conn.close()
     return jsonify({"status": "database initialized and write completed"})
 
+
+# The read half of the DB requirement - proves data written via /db/init (or
+# by the Kubernetes db-migration Job / any other writer) is actually
+# persisted in RDS and queryable back out, not just accepted and discarded.
 @app.route("/db/events")
 def db_events():
     conn = db_connect()
@@ -136,6 +153,11 @@ def db_events():
     events = [{"id": r[0], "event_type": r[1], "created_at": r[2].isoformat()} for r in rows]
     return jsonify({"count": len(events), "events": events})
 
+
+# --- S3 ---------------------------------------------------------------
+# Uses the IAM role attached to the EC2 instance (terraform's ec2_profile) -
+# boto3 picks up those temporary credentials automatically, so no access key
+# is ever present in the container's env or in this code.
 @app.route("/s3/upload")
 def s3_upload():
     bucket = env("S3_BUCKET_NAME")
@@ -147,14 +169,24 @@ def s3_upload():
     client.put_object(Bucket=bucket, Key=key, Body=body.encode("utf-8"), ContentType="text/plain")
     return jsonify({"status": "uploaded", "bucket": bucket, "key": key})
 
+
+# --- SNS --------------------------------------------------------------
+# Fires an actual notification off a real application event, per the
+# assignment's requirement ("send an email via SNS in response to something
+# happening in the app"), rather than only proving the topic/subscription
+# exist. Whoever subscribed to the topic (terraform's sns_email) must have
+# already confirmed the subscription email, or this publish has no recipient.
 @app.route("/sns/publish")
 def sns_publish():
     topic = env("SNS_TOPIC_ARN")
     if not topic:
         return jsonify({"status": "skipped", "reason": "SNS_TOPIC_ARN missing"}), 400
     client = boto3.client("sns", region_name=env("AWS_REGION", "eu-west-1"))
-    client.publish(TopicArn=topic, Subject="Erez CV Platform Event", Message="CV platform backend notification triggered.")
+    client.publish(
+        TopicArn=topic, Subject="Erez CV Platform Event", Message="CV platform backend notification triggered."
+    )
     return jsonify({"status": "sns notification sent"})
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)

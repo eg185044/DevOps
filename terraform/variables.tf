@@ -34,6 +34,10 @@ variable "key_name" {
   default     = "erezg01"
 }
 
+# No default on purpose: everyone's "my laptop's IP" is different, and a
+# fallback value here would tempt someone into leaving it as 0.0.0.0/0.
+# Forcing it to come from terraform.tfvars (gitignored) makes the SSH source
+# an explicit, per-deployer choice instead of a baked-in default.
 variable "allowed_ssh_cidr" {
   description = "Your public IP CIDR for SSH, for example 1.2.3.4/32"
   type        = string
@@ -51,6 +55,9 @@ variable "db_username" {
   default     = "erezadmin"
 }
 
+# sensitive = true keeps this out of `terraform plan`/`apply` console output
+# and logs. It still has no default, so it must come from terraform.tfvars
+# (gitignored) or -var/TF_VAR_db_password at apply time - never hardcoded here.
 variable "db_password" {
   description = "RDS database password. Keep this out of Git."
   type        = string
@@ -62,6 +69,10 @@ variable "sns_email" {
   type        = string
 }
 
+# Keep this true for a real deployment/submission - the database is a
+# required part of the assignment. It exists as a variable only so RDS
+# (the slowest resource to create/destroy, several minutes each way) can be
+# temporarily skipped while iterating on unrelated parts of the stack.
 variable "create_rds" {
   description = "Create RDS PostgreSQL for the microservice demo"
   type        = bool
