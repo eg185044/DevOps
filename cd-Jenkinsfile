@@ -30,7 +30,7 @@ pipeline {
         // running concurrently (satisfies "prevent two parallel
         // deployments to the same environment").
         disableConcurrentBuilds()
-        buildDiscarder(logRotator(numToKeep: 30))
+        buildDiscarder(logRotator(numToKeepStr: '30'))
         timeout(time: 20, unit: 'MINUTES')
     }
 
