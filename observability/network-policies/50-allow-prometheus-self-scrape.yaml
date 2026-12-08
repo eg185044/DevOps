@@ -1,0 +1,32 @@
+# Without this, 00-default-deny-ingress also blocks Prometheus from
+# scraping the stack's OWN components in this namespace - Grafana (:3000),
+# kube-state-metrics and the config-reloader sidecars (:8080), and the
+# Prometheus Operator (:10250) all showed up as "context deadline exceeded"
+# targets (found by running the stack on a NetworkPolicy-enforcing CNI).
+# kube-state-metrics in particular feeds the Kubernetes Cluster dashboard
+# and the NodeNotReadyOrPressure alert, so this is not cosmetic.
+#
+# Scoped to: source = the Prometheus Pod only, destination ports = only the
+# metrics ports those components expose. Node-exporter runs on the host
+# network and is unaffected by NetworkPolicy either way.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-self-scrape
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 3000    # grafana
+        - protocol: TCP
+          port: 8080    # kube-state-metrics, prometheus/alertmanager config-reloader
+        - protocol: TCP
+          port: 10250   # prometheus-operator (https metrics)

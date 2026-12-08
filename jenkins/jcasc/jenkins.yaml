@@ -118,7 +118,15 @@ jenkins:
                     securityContext:
                       runAsNonRoot: false
                       allowPrivilegeEscalation: false
-                      capabilities: { drop: ["ALL"] }
+                      # Drop everything, then add back only kaniko's documented
+                      # minimum. With ALL dropped, root lacks DAC_OVERRIDE and
+                      # cannot even write Jenkins' durable-task files into the
+                      # workspace (owned by jnlp, uid 1000) - the stage died with
+                      # "process apparently never started" - and kaniko itself
+                      # needs CHOWN/FOWNER/SETUID/SETGID to unpack image layers.
+                      capabilities:
+                        drop: ["ALL"]
+                        add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]
                     volumeMounts:
                       - { name: "scratch", mountPath: "/tmp" }
                   - name: "trivy"

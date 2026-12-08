@@ -214,10 +214,25 @@ nodeExporter:
 ## scheduler / etcd are not operator-reachable (AWS manages the control
 ## plane) - kubelet/cAdvisor and kube-state-metrics still cover everything
 ## the final project's Kubernetes dashboard needs (node/pod resources,
-## restarts, rollouts). Left at chart defaults; see
-## observability/README.md "What's not scraped on EKS and why".
+## restarts, rollouts). See observability/README.md "What's not scraped on
+## EKS and why".
 kubernetesServiceMonitors:
   enabled: true
+
+## Explicitly OFF (they were left at chart defaults before): these endpoints
+## are unreachable on EKS (managed control plane; kube-proxy binds metrics
+## to 127.0.0.1) and on kind/Docker Desktop (all bound to the node's
+## localhost) - leaving them on only produced 4 permanently "down" targets
+## plus constantly-firing KubeControllerManagerDown / KubeSchedulerDown /
+## etcd / KubeProxyDown alerts that drown out the project's real alerts.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
 
 prometheusOperator:
   enabled: true
