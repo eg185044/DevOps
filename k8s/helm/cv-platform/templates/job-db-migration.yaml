@@ -7,8 +7,12 @@ metadata:
     {{- include "cv-platform.componentLabels" (dict "context" . "component" "db-migration") | nindent 4 }}
   annotations:
     # Jobs are immutable once created; on `helm upgrade` re-run it fresh.
+    # hook-succeeded removes the finished Job so it never lingers - a leftover
+    # Job made the CD "Manifest Validation" server-side dry-run fail with
+    # "spec.template: field is immutable". A FAILED Job is kept for debugging
+    # and replaced on the next run (before-hook-creation).
     "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-delete-policy": before-hook-creation
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 3
   template:
