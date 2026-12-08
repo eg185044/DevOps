@@ -1,0 +1,68 @@
+# FOR LOCAL TESTING ONLY (Docker Desktop Kubernetes / kind) - the local
+# stand-in for ECR, so ci-Jenkinsfile's kaniko stage has somewhere to push
+# and cd-Jenkinsfile's Helm deploy has somewhere to pull from.
+#
+# Two different clients reach it by the SAME name,
+#   registry.registry.svc.cluster.local:5000
+# - kaniko/trivy (Pods): via normal cluster DNS.
+# - the node's containerd (pulling images for Pods): it cannot use cluster
+#   DNS, so scripts/local-up.sh drops a containerd hosts.toml on the node
+#   that maps that name to this Service's fixed ClusterIP below.
+#
+# Plain HTTP, no auth, no persistence (emptyDir): images vanish if the Pod
+# restarts - fine for a throwaway laptop cluster, never for anything real.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: registry
+  labels:
+    app.kubernetes.io/part-of: erez-cv-devops
+    purpose: local-dev
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: registry
+  labels: { app: registry, tier: local-dev }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: registry }
+  template:
+    metadata:
+      labels: { app: registry, tier: local-dev }
+    spec:
+      containers:
+        - name: registry
+          image: registry:2.8.3
+          ports:
+            - containerPort: 5000
+          env:
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /v2/, port: 5000 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/registry }
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: registry
+  labels: { app: registry, tier: local-dev }
+spec:
+  # Fixed so the node-level containerd mirror config can point at it
+  # (kind's default Service CIDR is 10.96.0.0/16).
+  clusterIP: 10.96.200.200
+  selector: { app: registry }
+  ports:
+    - port: 5000
+      targetPort: 5000

@@ -220,6 +220,14 @@ jenkins:
             value: "${HELM_CHART_PATH:-k8s/helm/cv-platform}"
           - key: "HELM_RELEASE_NAME"
             value: "${HELM_RELEASE_NAME:-cv-platform}"
+          # Local-cluster switches (see jenkins/scripts/install-jenkins.sh):
+          # REGISTRY_INSECURE=true lets kaniko/trivy talk to a plain-HTTP
+          # registry; HELM_EXTRA_VALUES is an extra `-f` file cd-Jenkinsfile
+          # layers last (e.g. k8s/helm/cv-platform/values-local.yaml).
+          - key: "REGISTRY_INSECURE"
+            value: "${REGISTRY_INSECURE:-false}"
+          - key: "HELM_EXTRA_VALUES"
+            value: "${HELM_EXTRA_VALUES:-}"
           - key: "PROMETHEUS_URL"
             # prometheus-operated is a FIXED name the Prometheus Operator
             # itself creates (not derived from the Helm release name), so

@@ -71,31 +71,35 @@ controller:
   # two in sync (jenkins/scripts/configure-jenkins.sh checks this before
   # every install/upgrade and fails loudly on drift).
   installPlugins:
-    - "configuration-as-code:2117.vc05a_0b_e6b_f4e"
-    - "configuration-as-code-support:1.18"
-    - "kubernetes:4540.v612369217f87"
+    # Versions = update-center latest compatible with core 2.568.2 (re-pinned
+    # 2026-12: the old set no longer resolved - matrix-project's newer
+    # release needs junit >= 1421 - and configuration-as-code 2117 had
+    # SECURITY-4429). configuration-as-code-support was folded into
+    # configuration-as-code and removed from the update center.
+    - "configuration-as-code:2156.v7733a_d4c8366"
+    - "kubernetes:4560.vc25b_83890c34"
     # kubernetes-credentials-provider intentionally omitted - see the long
     # comment in jenkins/plugins.txt (crashed the controller against a
     # real cluster; not needed given controller.additionalExistingSecrets below).
     - "workflow-aggregator:608.v67378e9d3db_1"
-    - "git:5.10.1"
-    - "git-client:6.6.1"
-    - "scm-api:728.vc30dcf7a_0df5"
+    - "git:5.11.0"
+    - "git-client:6.7.1"
+    - "scm-api:732.v830c71a_cfed3"
     - "pipeline-utility-steps:3.810.va_7672d206740"
     - "pipeline-stage-view:2.41"
-    - "durable-task:686.v80ff80875b_82"
-    - "job-dsl:3654.vdf58f53e2d15"
-    - "github:1.47.0"
-    - "github-branch-source:1983.vfa_27ed961853"
-    - "credentials:1511.v2e3cb_0008ef0"
+    - "durable-task:691.v5cfa_3c3da_a_03"
+    - "job-dsl:3759.v91c1108cc4dd"
+    - "github:1.48.0"
+    - "github-branch-source:1988.v87ea_66346560"
+    - "credentials:1522.v3c31b_8ea_06fe"
     - "credentials-binding:728.v902a_273b_8947"
     - "plain-credentials:199.v9f8e1f741799"
-    - "junit:1418.v67a_81935603c"
-    - "timestamper:1.30"
+    - "junit:1458.1460.vd53b_087eeb_2c"
+    - "timestamper:1.32"
     - "ws-cleanup:0.49"
     - "build-timeout:1.41"
     - "ansicolor:542.v03d235fee02d"
-    - "prometheus:860.v532442b_44e9a_"
+    - "prometheus:873.v054598e6e84d"
 
   # Trusted Groovy init script (runs unsandboxed at controller startup,
   # unlike JCasC) - disables Job DSL's "approve every script change"
@@ -166,7 +170,13 @@ controller:
     - name: HELM_CHART_PATH
       value: "k8s/helm/cv-platform"
     - name: HELM_RELEASE_NAME
-      value: "cv-platform"
+      value: "REPLACE_ME_HELM_RELEASE_NAME"   # install-jenkins.sh: HELM_RELEASE_NAME (default cv-platform)
+    # Local-cluster switches, resolved by install-jenkins.sh (see its usage
+    # block). On EKS both stay at their defaults: "false" / "".
+    - name: REGISTRY_INSECURE
+      value: "REPLACE_ME_REGISTRY_INSECURE"   # "true" only for a plain-HTTP registry
+    - name: HELM_EXTRA_VALUES
+      value: "REPLACE_ME_HELM_EXTRA_VALUES"   # extra -f file for cd-Jenkinsfile, e.g. values-local.yaml
     - name: PROMETHEUS_URL
       # Set once observability/ is installed (see observability/scripts/
       # install-observability.sh) - the fixed prometheus-operated Service

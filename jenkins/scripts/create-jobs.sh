@@ -24,34 +24,49 @@ PF_PID=$!
 trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
 
 BASE_URL="http://127.0.0.1:${LOCAL_PORT}"
+# Since Jenkins 2.176 a CSRF crumb is only valid together with the session
+# cookie it was issued under - without a shared cookie jar the POST below
+# is rejected with HTTP 403 even though the crumb header is present.
+COOKIE_JAR="$(mktemp)"
+trap 'kill "$PF_PID" 2>/dev/null || true; rm -f "$COOKIE_JAR"' EXIT
+jcurl() { curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" -c "$COOKIE_JAR" -b "$COOKIE_JAR" "$@"; }
+# Prints a field of the seed-job's last build, or a default if there is none yet.
+last_build_field() {
+  jcurl "${BASE_URL}/job/seed-job/lastBuild/api/json" \
+    | python3 -c "import json,sys
+try: print(json.load(sys.stdin).get('$1'))
+except Exception: print('$2')" 2>/dev/null || echo "$2"
+}
+
 echo "==> Waiting for Jenkins to answer..."
-for _ in $(seq 1 30); do
-  curl -s -o /dev/null -u "${ADMIN_USER}:${ADMIN_PASSWORD}" "${BASE_URL}/login" && break
+for _ in $(seq 1 60); do
+  [ "$(jcurl -o /dev/null -w '%{http_code}' "${BASE_URL}/login")" = "200" ] && break
   sleep 2
 done
 
 echo "==> Fetching CSRF crumb"
-CRUMB_HEADER="$(curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
-  "${BASE_URL}/crumbIssuer/api/json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(f"{d["crumbRequestField"]}: {d["crumb"]}")')"
+CRUMB_HEADER="$(jcurl "${BASE_URL}/crumbIssuer/api/json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["crumbRequestField"] + ": " + d["crumb"])')"
 
+PREV_BUILD="$(last_build_field number 0)"
 echo "==> Triggering seed-job (creates/updates ci-application + cd-application)"
-curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" -H "${CRUMB_HEADER}" \
-  -X POST "${BASE_URL}/job/seed-job/build" -o /dev/null -w "HTTP %{http_code}\n"
+HTTP="$(jcurl -H "${CRUMB_HEADER}" -X POST "${BASE_URL}/job/seed-job/build" -o /dev/null -w '%{http_code}')"
+echo "    HTTP ${HTTP}"
+case "$HTTP" in 2*) ;; *) echo "Could not trigger seed-job (HTTP ${HTTP})." >&2; exit 1 ;; esac
 
+# The first run has to schedule an agent Pod and pull its images - allow 10 min.
 echo "==> Waiting for seed-job to finish..."
-for _ in $(seq 1 60); do
-  BUILDING="$(curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
-    "${BASE_URL}/job/seed-job/lastBuild/api/json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("building", True))' 2>/dev/null || echo True)"
-  [ "$BUILDING" = "False" ] && break
+for _ in $(seq 1 300); do
+  if [ "$(last_build_field number 0)" != "$PREV_BUILD" ] && [ "$(last_build_field building True)" = "False" ]; then
+    break
+  fi
   sleep 2
 done
 
-RESULT="$(curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" \
-  "${BASE_URL}/job/seed-job/lastBuild/api/json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("result"))')"
+RESULT="$(last_build_field result NONE)"
 echo "==> seed-job result: ${RESULT}"
 
-curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" "${BASE_URL}/job/ci-application/api/json" -o /dev/null -w "ci-application job exists: HTTP %{http_code}\n"
-curl -s -u "${ADMIN_USER}:${ADMIN_PASSWORD}" "${BASE_URL}/job/cd-application/api/json" -o /dev/null -w "cd-application job exists: HTTP %{http_code}\n"
+jcurl "${BASE_URL}/job/ci-application/api/json" -o /dev/null -w "ci-application job exists: HTTP %{http_code}\n"
+jcurl "${BASE_URL}/job/cd-application/api/json" -o /dev/null -w "cd-application job exists: HTTP %{http_code}\n"
 
 if [ "$RESULT" != "SUCCESS" ]; then
   echo "seed-job did not succeed - check ${BASE_URL}/job/seed-job/lastBuild/console (via port-forward)." >&2

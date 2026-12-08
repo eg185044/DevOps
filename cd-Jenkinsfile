@@ -39,6 +39,7 @@ pipeline {
         choice(name: 'ENVIRONMENT', choices: ['dev', 'prod'], description: 'Selects k8s/helm/cv-platform/values-<ENVIRONMENT>.yaml - this also determines the target namespace (see that file\'s own "namespace:" key).')
         string(name: 'RELEASE_DESCRIPTION', defaultValue: '', description: 'Optional free-text note recorded as the Helm release description.')
         string(name: 'CI_BUILD_URL', defaultValue: '', description: 'Optional: the ci-application build that produced IMAGE_TAG (traceability).')
+        string(name: 'GIT_COMMIT', defaultValue: '', description: 'Optional: full commit SHA whose Helm chart to deploy (CI passes the commit it built IMAGE_TAG from). Empty = tip of main.')
     }
 
     stages {
@@ -61,6 +62,23 @@ pipeline {
                 // Mission 3 (k8s/helm/cv-platform) - no application source is
                 // touched or rebuilt.
                 checkout scm
+                // Pin the chart to the commit the image was built from, so a
+                // later commit on main can't pair image X with chart Y.
+                sh '''
+                    set -eu
+                    if [ -n "${GIT_COMMIT_PARAM:-}" ]; then
+                      case "${GIT_COMMIT_PARAM}" in
+                        *[!0-9a-f]*) echo "GIT_COMMIT must be a hex commit SHA - refusing." >&2; exit 1 ;;
+                      esac
+                      git checkout --quiet --detach "${GIT_COMMIT_PARAM}"
+                    fi
+                    echo "Deploying chart from commit $(git rev-parse HEAD)"
+                '''
+            }
+            environment {
+                // Jenkins' git step sets its own GIT_COMMIT env var (tip of
+                // main), which would shadow the build parameter of that name.
+                GIT_COMMIT_PARAM = "${params.GIT_COMMIT}"
             }
         }
 
@@ -75,6 +93,11 @@ pipeline {
                             ''',
                             returnStdout: true
                         ).trim()
+                        // Same rule as the chart's "cv-platform.fullname" helper
+                        // (k8s/helm/cv-platform/templates/_helpers.tpl): every
+                        // resource is "<fullname>-backend", "<fullname>-frontend-svc"...
+                        env.APP_FULLNAME = env.HELM_RELEASE_NAME.contains('cv-platform') ?
+                            env.HELM_RELEASE_NAME : "${env.HELM_RELEASE_NAME}-cv-platform"
                     }
                     sh '''
                         set -euo pipefail
@@ -128,19 +151,25 @@ pipeline {
                 container('deployer') {
                     sh '''
                         set -euo pipefail
+                        # Optional extra overlay (e.g. values-local.yaml on a laptop
+                        # cluster) layered after values-<ENVIRONMENT>.yaml. Empty on EKS.
+                        EXTRA_VALUES=""
+                        if [ -n "${HELM_EXTRA_VALUES:-}" ]; then
+                          EXTRA_VALUES="-f ${HELM_EXTRA_VALUES}"
+                        fi
                         # The chart has NO shared .Values.image.tag - each service's tag
                         # is a separate key (.Values.backend.tag / .frontend.tag / .worker.tag,
                         # see k8s/helm/cv-platform/templates/deployment-*.yaml) - all three
                         # must be set explicitly to the same IMAGE_TAG so every service in
                         # this release runs the one commit CI just tested.
-                        helm lint "${HELM_CHART_PATH}" -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" \
+                        helm lint "${HELM_CHART_PATH}" -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" ${EXTRA_VALUES} \
                             --set backend.tag="${IMAGE_TAG}" \
                             --set frontend.tag="${IMAGE_TAG}" \
                             --set worker.tag="${IMAGE_TAG}"
 
                         helm template "${HELM_RELEASE_NAME}" "${HELM_CHART_PATH}" \
                             --namespace "${TARGET_NAMESPACE}" \
-                            -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" \
+                            -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" ${EXTRA_VALUES} \
                             --set backend.tag="${IMAGE_TAG}" \
                             --set frontend.tag="${IMAGE_TAG}" \
                             --set worker.tag="${IMAGE_TAG}" \
@@ -180,9 +209,13 @@ pipeline {
                 container('deployer') {
                     sh '''
                         set -euo pipefail
+                        EXTRA_VALUES=""
+                        if [ -n "${HELM_EXTRA_VALUES:-}" ]; then
+                          EXTRA_VALUES="-f ${HELM_EXTRA_VALUES}"
+                        fi
                         helm upgrade --install "${HELM_RELEASE_NAME}" "${HELM_CHART_PATH}" \
                             --namespace "${TARGET_NAMESPACE}" \
-                            -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" \
+                            -f "${HELM_CHART_PATH}/values-${ENVIRONMENT}.yaml" ${EXTRA_VALUES} \
                             --set backend.tag="${IMAGE_TAG}" \
                             --set frontend.tag="${IMAGE_TAG}" \
                             --set worker.tag="${IMAGE_TAG}" \
@@ -206,7 +239,7 @@ pipeline {
                     sh '''
                         set -euo pipefail
                         for d in backend frontend worker; do
-                          kubectl rollout status "deployment/${d}" -n "${TARGET_NAMESPACE}" --timeout=180s
+                          kubectl rollout status "deployment/${APP_FULLNAME}-${d}" -n "${TARGET_NAMESPACE}" --timeout=180s
                         done
                     '''
                 }
@@ -235,12 +268,12 @@ pipeline {
                     sh '''
                         set -euo pipefail
                         echo "-- backend self health check --"
-                        kubectl exec -n "${TARGET_NAMESPACE}" deploy/backend -c backend -- \
+                        kubectl exec -n "${TARGET_NAMESPACE}" "deploy/${APP_FULLNAME}-backend" -c backend -- \
                           python3 -c "import urllib.request,sys; r=urllib.request.urlopen('http://localhost:5000/health',timeout=5); sys.exit(0 if r.status==200 else 1)"
 
                         echo "-- backend -> frontend Service DNS + HTTP check --"
-                        kubectl exec -n "${TARGET_NAMESPACE}" deploy/backend -c backend -- \
-                          python3 -c "import urllib.request,sys; r=urllib.request.urlopen('http://frontend-svc.${TARGET_NAMESPACE}.svc.cluster.local/health',timeout=5); sys.exit(0 if r.status==200 else 1)"
+                        kubectl exec -n "${TARGET_NAMESPACE}" "deploy/${APP_FULLNAME}-backend" -c backend -- \
+                          python3 -c "import urllib.request,sys; r=urllib.request.urlopen('http://${APP_FULLNAME}-frontend-svc.${TARGET_NAMESPACE}.svc.cluster.local/health',timeout=5); sys.exit(0 if r.status==200 else 1)"
 
                         echo "Smoke test passed: backend is healthy and reachable from/through the cluster network."
                     '''

@@ -13,16 +13,39 @@
 # Usage:
 #   GIT_REPO_URL=https://github.com/you/your-repo.git \
 #   ECR_REGISTRY=123456789012.dkr.ecr.eu-west-1.amazonaws.com \
+#   CI_IAM_ROLE_ARN=arn:aws:iam::123456789012:role/jenkins-ci-ecr-push \
+#     ./jenkins/scripts/install-jenkins.sh
+#
+# Local laptop cluster (Docker Desktop / kind) - no AWS at all; this is
+# what scripts/local-up.sh passes:
+#   GIT_REPO_URL=https://github.com/you/your-repo.git \
+#   ECR_REGISTRY=registry.registry.svc.cluster.local:5000 \
+#   REGISTRY_INSECURE=true STORAGE_CLASS=standard \
+#   HELM_EXTRA_VALUES=k8s/helm/cv-platform/values-local.yaml \
 #     ./jenkins/scripts/install-jenkins.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."   # repo root
 
 JENKINS_CHART_VERSION="${JENKINS_CHART_VERSION:-5.9.53}"
-GIT_REPO_URL="${GIT_REPO_URL:?Set GIT_REPO_URL to this repository's clone URL}"
+GIT_REPO_URL="${GIT_REPO_URL:?Set GIT_REPO_URL to the clone URL of this repository}"
 ECR_REGISTRY="${ECR_REGISTRY:?Set ECR_REGISTRY, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com}"
 ECR_REPO_PREFIX="${ECR_REPO_PREFIX:-erez-cv-devops}"
 AWS_REGION="${AWS_REGION:-eu-west-1}"
-CI_IAM_ROLE_ARN="${CI_IAM_ROLE_ARN:?Set CI_IAM_ROLE_ARN - the IRSA role jenkins-ci-agent assumes to push to ECR (see jenkins/README.md)}"
+# IRSA role jenkins-ci-agent assumes to push to ECR (see jenkins/README.md).
+# Required on EKS; leave empty on a local cluster with a plain registry.
+CI_IAM_ROLE_ARN="${CI_IAM_ROLE_ARN:-}"
+# StorageClass for JENKINS_HOME - gp3 (EBS) on EKS, "standard" on kind/Docker Desktop.
+STORAGE_CLASS="${STORAGE_CLASS:-gp3}"
+# true only for a plain-HTTP registry (the local one) - makes kaniko/trivy skip TLS.
+REGISTRY_INSECURE="${REGISTRY_INSECURE:-false}"
+# Optional extra values file cd-Jenkinsfile layers after values-<ENVIRONMENT>.yaml.
+HELM_EXTRA_VALUES="${HELM_EXTRA_VALUES:-}"
+HELM_RELEASE_NAME="${HELM_RELEASE_NAME:-cv-platform}"
+
+if [ -z "${CI_IAM_ROLE_ARN}" ] && [[ "${ECR_REGISTRY}" == *.amazonaws.com ]]; then
+  echo "CI_IAM_ROLE_ARN is required when pushing to ECR (${ECR_REGISTRY})." >&2
+  exit 1
+fi
 
 for tool in kubectl helm; do
   command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
@@ -30,8 +53,18 @@ done
 
 echo "==> 1/6  Namespaces (created once, out-of-band - see jenkins/rbac/cd-deploy-clusterrole-namespaces.yaml)"
 kubectl apply -f jenkins/namespace.yaml
-kubectl get namespace devops-app     >/dev/null 2>&1 || kubectl create namespace devops-app
-kubectl get namespace devops-app-dev >/dev/null 2>&1 || kubectl create namespace devops-app-dev
+for ns in devops-app devops-app-dev; do
+  kubectl get namespace "$ns" >/dev/null 2>&1 || kubectl create namespace "$ns"
+  # The cv-platform chart renders its own Namespace object, so the CD
+  # pipeline's first `helm upgrade --install` would otherwise fail with
+  # "invalid ownership metadata" on this pre-created namespace (and the CD
+  # ServiceAccount may only get/patch Namespaces, never create them). These
+  # are exactly the labels/annotations Helm checks to adopt an existing object.
+  kubectl label namespace "$ns" app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
+  kubectl annotate namespace "$ns" \
+    "meta.helm.sh/release-name=${HELM_RELEASE_NAME}" \
+    "meta.helm.sh/release-namespace=${ns}" --overwrite >/dev/null
+done
 
 echo "==> 2/6  Jenkins admin credential (generated once, never written to disk/Git)"
 if kubectl get secret jenkins-admin-credentials -n jenkins >/dev/null 2>&1; then
@@ -59,8 +92,12 @@ kubectl apply -f jenkins/rbac/cd-deploy-rolebinding-dev.yaml
 kubectl apply -f jenkins/rbac/cd-deploy-clusterrole-namespaces.yaml
 
 echo "==> 4/6  IRSA annotation on jenkins-ci-agent (ECR push role)"
-kubectl annotate serviceaccount jenkins-ci-agent -n jenkins \
-  "eks.amazonaws.com/role-arn=${CI_IAM_ROLE_ARN}" --overwrite
+if [ -n "${CI_IAM_ROLE_ARN}" ]; then
+  kubectl annotate serviceaccount jenkins-ci-agent -n jenkins \
+    "eks.amazonaws.com/role-arn=${CI_IAM_ROLE_ARN}" --overwrite
+else
+  echo "    CI_IAM_ROLE_ARN empty - skipping (non-ECR registry: ${ECR_REGISTRY})."
+fi
 
 echo "==> 5/6  NetworkPolicies"
 kubectl apply -f jenkins/network-policies/
@@ -83,12 +120,16 @@ sed \
   -e "s#REPLACE_ME_ACCOUNT_ID.dkr.ecr.REPLACE_ME_REGION.amazonaws.com#${ECR_REGISTRY}#g" \
   -e "s#value: \"erez-cv-devops\"#value: \"${ECR_REPO_PREFIX}\"#" \
   -e "s#value: \"eu-west-1\"#value: \"${AWS_REGION}\"#" \
+  -e "s#REPLACE_ME_REGISTRY_INSECURE#${REGISTRY_INSECURE}#" \
+  -e "s#REPLACE_ME_HELM_EXTRA_VALUES#${HELM_EXTRA_VALUES}#" \
+  -e "s#REPLACE_ME_HELM_RELEASE_NAME#${HELM_RELEASE_NAME}#" \
   jenkins/helm/values.yaml > "${RESOLVED_VALUES}"
 
 helm upgrade --install jenkins-controller jenkins/jenkins \
   --version "${JENKINS_CHART_VERSION}" \
   --namespace jenkins \
   -f "${RESOLVED_VALUES}" \
+  --set persistence.storageClass="${STORAGE_CLASS}" \
   --set-file controller.JCasC.configScripts.main=jenkins/jcasc/jenkins.yaml \
   --wait --timeout 10m
 

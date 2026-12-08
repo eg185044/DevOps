@@ -1,0 +1,58 @@
+# Local overlay - layered ON TOP of values-dev.yaml for a laptop cluster
+# (Docker Desktop Kubernetes / kind). Never used for EKS.
+#
+#   helm upgrade --install cv-platform ./k8s/helm/cv-platform \
+#     -n devops-app-dev \
+#     -f ./k8s/helm/cv-platform/values-dev.yaml \
+#     -f ./k8s/helm/cv-platform/values-local.yaml
+#
+# Release name "cv-platform" on purpose: it's the same release
+# cd-Jenkinsfile upgrades (HELM_RELEASE_NAME), so Jenkins deploys on top of
+# it instead of fighting it. scripts/local-up.sh does all of this (plus the
+# throwaway Postgres and the DB Secret) in one command.
+
+# Images built locally with `docker build -t erez-cv-devops-<svc>:local`.
+# Docker Desktop's cluster pulls straight from the host Docker image store,
+# so no registry push is needed. (Plain kind: run `kind load docker-image` first.)
+image:
+  registry: docker.io/library
+  pullPolicy: IfNotPresent
+
+frontend:
+  tag: local
+  service:
+    # cloud-provider-kind (bundled with Docker Desktop's kind cluster) gives
+    # LoadBalancer Services a reachable IP - the local stand-in for the NLB.
+    type: LoadBalancer
+backend:
+  tag: local
+worker:
+  tag: local
+
+redis:
+  # gp3 is an EBS (AWS) class; local-path's default class is "standard".
+  storageClassName: standard
+
+# No ingress controller locally - reach the app via the LoadBalancer
+# Service above or `kubectl port-forward svc/frontend-svc 8080:80`.
+ingress:
+  enabled: false
+
+config:
+  # No AWS locally: empty values make /s3/upload and /sns/publish return a
+  # clean "skipped" instead of failing on fake ARNs.
+  s3BucketName: ""
+  snsTopicArn: ""
+
+# Same as prod: the chart does NOT own the DB Secret. scripts/local-up.sh
+# pre-creates "<fullname>-db-credentials" (cv-platform-db-credentials)
+# pointing at the throwaway Postgres from k8s/local-dev/postgres-local.yaml.
+# cd-Jenkinsfile always deploys with secrets.create=false, so a chart-owned
+# Secret would be deleted by the first Jenkins deploy.
+secrets:
+  create: false
+
+serviceAccounts:
+  # No IRSA outside EKS.
+  backendIrsaRoleArn: ""
+  workerIrsaRoleArn: ""

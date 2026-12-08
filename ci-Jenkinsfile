@@ -31,11 +31,19 @@ pipeline {
 
         stage('Checkout') {
             steps {
-                container('tools') {
-                    checkout scm
+                // jnlp is the container that ships git (python:3.12-slim in
+                // `tools` does not); the workspace volume is shared by every
+                // container in the agent Pod, so later stages see this checkout.
+                container('jnlp') {
                     script {
-                        env.SHORT_SHA  = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
-                        env.GIT_BRANCH_NAME = sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()
+                        def scmVars = checkout scm
+                        env.GIT_COMMIT_FULL = scmVars.GIT_COMMIT
+                        env.SHORT_SHA = scmVars.GIT_COMMIT.take(12)
+                        // Jenkins checks out a detached commit, so `git rev-parse
+                        // --abbrev-ref HEAD` would always say "HEAD" (and the CD
+                        // trigger below would never fire). The SCM step's own
+                        // GIT_BRANCH ("origin/main") is the reliable source.
+                        env.GIT_BRANCH_NAME = (scmVars.GIT_BRANCH ?: 'unknown').replaceFirst(/^origin\//, '')
                         // Immutable tag: short commit SHA + Jenkins build number.
                         // Never "latest" - see IMAGE_TAG usage in every later stage.
                         env.IMAGE_TAG = "${env.SHORT_SHA}-b${env.BUILD_NUMBER}"
@@ -182,6 +190,12 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
                     sh '''
                         set -euo pipefail
                         mkdir -p /tmp/digests
+                        # Plain-HTTP registry (local cluster only - see
+                        # k8s/local-dev/registry.yaml). Always empty on EKS/ECR.
+                        INSECURE_ARGS=""
+                        if [ "${REGISTRY_INSECURE:-false}" = "true" ]; then
+                          INSECURE_ARGS="--insecure --skip-tls-verify"
+                        fi
                         for svc in $SERVICES; do
                           echo "== Building and pushing ${svc}:${IMAGE_TAG} =="
                           /kaniko/executor \
@@ -190,7 +204,8 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
                             --destination "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}:${IMAGE_TAG}" \
                             --digest-file "/tmp/digests/${svc}.digest" \
                             --cache=true \
-                            --cache-repo "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}-cache"
+                            --cache-repo "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}-cache" \
+                            ${INSECURE_ARGS}
                         done
                     '''
                 }
@@ -203,6 +218,10 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
                     sh '''
                         set -euo pipefail
                         mkdir -p /tmp/trivy-cache trivy-reports
+                        # Same plain-HTTP switch as the kaniko stage.
+                        if [ "${REGISTRY_INSECURE:-false}" = "true" ]; then
+                          export TRIVY_INSECURE=true TRIVY_NON_SSL=true
+                        fi
                         FAIL=0
                         for svc in $SERVICES; do
                           REF="${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}:${IMAGE_TAG}"
@@ -277,7 +296,10 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
                           string(name: 'IMAGE_TAG', value: env.IMAGE_TAG),
                           string(name: 'ENVIRONMENT', value: 'dev'),
                           string(name: 'RELEASE_DESCRIPTION', value: "auto-deploy from ci-application #${env.BUILD_NUMBER}"),
-                          string(name: 'CI_BUILD_URL', value: env.BUILD_URL)
+                          string(name: 'CI_BUILD_URL', value: env.BUILD_URL),
+                          // CD checks out THIS commit's chart, so the deployed
+                          // manifests always match the image that was tested.
+                          string(name: 'GIT_COMMIT', value: env.GIT_COMMIT_FULL)
                       ]
             }
         }
