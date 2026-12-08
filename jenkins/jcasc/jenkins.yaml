@@ -102,7 +102,13 @@ jenkins:
                       - { name: "PIP_CACHE_DIR", value: "/tmp/pip-cache" }
                     volumeMounts:
                       - { name: "scratch", mountPath: "/tmp" }
-                  - name: "kaniko"
+                  # One kaniko container PER SERVICE. kaniko unpacks each base
+                  # image onto its own root filesystem; reusing one container for
+                  # several builds leaked files between them (an Alpine frontend
+                  # built after the Debian-based backend kept a stale
+                  # /lib/apk/db -> Trivy reported already-fixed CVEs, even with
+                  # --cleanup). A fresh container per image removes that class of bug.
+                  - name: "kaniko-backend"
                     # kaniko unpacks and snapshots container filesystem layers, which
                     # requires root inside its own container - this is the documented,
                     # accepted trade-off vs. the alternative of mounting the node's
@@ -113,7 +119,61 @@ jenkins:
                     command: ["sleep"]
                     args: ["infinity"]
                     resources:
-                      requests: { cpu: "500m", memory: "512Mi" }
+                      requests: { cpu: "250m", memory: "256Mi" }
+                      limits: { cpu: "2", memory: "2Gi" }
+                    securityContext:
+                      runAsNonRoot: false
+                      allowPrivilegeEscalation: false
+                      # Drop everything, then add back only kaniko's documented
+                      # minimum. With ALL dropped, root lacks DAC_OVERRIDE and
+                      # cannot even write Jenkins' durable-task files into the
+                      # workspace (owned by jnlp, uid 1000) - the stage died with
+                      # "process apparently never started" - and kaniko itself
+                      # needs CHOWN/FOWNER/SETUID/SETGID to unpack image layers.
+                      capabilities:
+                        drop: ["ALL"]
+                        add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]
+                    volumeMounts:
+                      - { name: "scratch", mountPath: "/tmp" }
+                  - name: "kaniko-frontend"
+                    # kaniko unpacks and snapshots container filesystem layers, which
+                    # requires root inside its own container - this is the documented,
+                    # accepted trade-off vs. the alternative of mounting the node's
+                    # /var/run/docker.sock (which the task explicitly forbids and which
+                    # would grant far broader host access than kaniko running as root
+                    # inside its own throwaway agent Pod). See jenkins/README.md.
+                    image: "gcr.io/kaniko-project/executor:v1.23.2-debug"
+                    command: ["sleep"]
+                    args: ["infinity"]
+                    resources:
+                      requests: { cpu: "250m", memory: "256Mi" }
+                      limits: { cpu: "2", memory: "2Gi" }
+                    securityContext:
+                      runAsNonRoot: false
+                      allowPrivilegeEscalation: false
+                      # Drop everything, then add back only kaniko's documented
+                      # minimum. With ALL dropped, root lacks DAC_OVERRIDE and
+                      # cannot even write Jenkins' durable-task files into the
+                      # workspace (owned by jnlp, uid 1000) - the stage died with
+                      # "process apparently never started" - and kaniko itself
+                      # needs CHOWN/FOWNER/SETUID/SETGID to unpack image layers.
+                      capabilities:
+                        drop: ["ALL"]
+                        add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"]
+                    volumeMounts:
+                      - { name: "scratch", mountPath: "/tmp" }
+                  - name: "kaniko-worker"
+                    # kaniko unpacks and snapshots container filesystem layers, which
+                    # requires root inside its own container - this is the documented,
+                    # accepted trade-off vs. the alternative of mounting the node's
+                    # /var/run/docker.sock (which the task explicitly forbids and which
+                    # would grant far broader host access than kaniko running as root
+                    # inside its own throwaway agent Pod). See jenkins/README.md.
+                    image: "gcr.io/kaniko-project/executor:v1.23.2-debug"
+                    command: ["sleep"]
+                    args: ["infinity"]
+                    resources:
+                      requests: { cpu: "250m", memory: "256Mi" }
                       limits: { cpu: "2", memory: "2Gi" }
                     securityContext:
                       runAsNonRoot: false

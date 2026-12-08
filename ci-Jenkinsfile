@@ -2,7 +2,7 @@
 // anything to Kubernetes (see jenkins/README.md - "Separation of CI/CD").
 //
 // Runs on the "ci-agent" Kubernetes Pod template defined in
-// jenkins/jcasc/jenkins.yaml (containers: jnlp, tools, kaniko, trivy).
+// jenkins/jcasc/jenkins.yaml (containers: jnlp, tools, kaniko-<svc> per service, trivy).
 // The controller itself never executes a build step (numExecutors: 0).
 //
 // No secrets, tokens, passwords, or kubeconfig values appear anywhere in
@@ -182,39 +182,42 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
 
         stage('Build, Tag & Push (kaniko)') {
             steps {
-                container('kaniko') {
+                script {
                     // kaniko fuses build+tag+push into one operation (it streams
                     // layers straight to the registry - there is no local Docker
                     // daemon on this agent and no /var/run/docker.sock mount, by
                     // design). Every service gets the SAME immutable IMAGE_TAG.
-                    sh '''
-                        set -euo pipefail
-                        mkdir -p /tmp/digests
-                        # Plain-HTTP registry (local cluster only - see
-                        # k8s/local-dev/registry.yaml). Always empty on EKS/ECR.
-                        INSECURE_ARGS=""
-                        if [ "${REGISTRY_INSECURE:-false}" = "true" ]; then
-                          INSECURE_ARGS="--insecure --skip-tls-verify"
-                        fi
-                        for svc in $SERVICES; do
-                          echo "== Building and pushing ${svc}:${IMAGE_TAG} =="
-                          /kaniko/executor \
-                            --context "dir://$(pwd)/app/${svc}" \
-                            --dockerfile "$(pwd)/app/${svc}/Dockerfile" \
-                            --destination "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}:${IMAGE_TAG}" \
-                            --digest-file "/tmp/digests/${svc}.digest" \
-                            --cache=true \
-                            --cache-repo "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}-cache" \
-                            --cleanup \
-                            ${INSECURE_ARGS}
-                          # --cleanup: kaniko unpacks each base image straight onto
-                          # its own root filesystem. Without it, the NEXT loop
-                          # iteration builds on top of the previous image's leftovers
-                          # (e.g. Debian's /lib -> usr/lib symlink from the python
-                          # base under the Alpine frontend - apk then wrote its DB to
-                          # /usr/lib/apk/db and the image kept a stale /lib/apk/db).
-                        done
-                    '''
+                    //
+                    // Each service builds in its OWN kaniko container
+                    // (kaniko-<svc>, see jenkins/jcasc/jenkins.yaml): kaniko
+                    // unpacks base images onto its own root filesystem, and
+                    // sequential builds in one container leaked files between
+                    // images (stale Alpine apk DB -> false Trivy CRITICALs).
+                    for (svc in env.SERVICES.trim().split(/\s+/)) {
+                        withEnv(["SVC=${svc}"]) {
+                            container("kaniko-${svc}") {
+                                sh '''
+                                    set -euo pipefail
+                                    mkdir -p /tmp/digests
+                                    # Plain-HTTP registry (local cluster only - see
+                                    # k8s/local-dev/registry.yaml). Always empty on EKS/ECR.
+                                    INSECURE_ARGS=""
+                                    if [ "${REGISTRY_INSECURE:-false}" = "true" ]; then
+                                      INSECURE_ARGS="--insecure --skip-tls-verify"
+                                    fi
+                                    echo "== Building and pushing ${SVC}:${IMAGE_TAG} =="
+                                    /kaniko/executor \
+                                      --context "dir://$(pwd)/app/${SVC}" \
+                                      --dockerfile "$(pwd)/app/${SVC}/Dockerfile" \
+                                      --destination "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${SVC}:${IMAGE_TAG}" \
+                                      --digest-file "/tmp/digests/${SVC}.digest" \
+                                      --cache=true \
+                                      --cache-repo "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${SVC}-cache" \
+                                      ${INSECURE_ARGS}
+                                '''
+                            }
+                        }
+                    }
                 }
             }
         }
