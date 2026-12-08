@@ -205,7 +205,14 @@ for i, f in enumerate(sorted(glob.glob('observability/alerts/*.yaml'))):
                             --digest-file "/tmp/digests/${svc}.digest" \
                             --cache=true \
                             --cache-repo "${ECR_REGISTRY}/${ECR_REPO_PREFIX}-${svc}-cache" \
+                            --cleanup \
                             ${INSECURE_ARGS}
+                          # --cleanup: kaniko unpacks each base image straight onto
+                          # its own root filesystem. Without it, the NEXT loop
+                          # iteration builds on top of the previous image's leftovers
+                          # (e.g. Debian's /lib -> usr/lib symlink from the python
+                          # base under the Alpine frontend - apk then wrote its DB to
+                          # /usr/lib/apk/db and the image kept a stale /lib/apk/db).
                         done
                     '''
                 }

@@ -11,13 +11,8 @@ FROM nginxinc/nginx-unprivileged:1.29-alpine
 # pull in the latest patched packages (nginx, openssl, brotli, ...) at build
 # time - this is what keeps the image under the CRITICAL-with-fix gate.
 # Root only for this step; back to the unprivileged nginx user (101) after.
-#
-# The `touch` matters for the CI build: apk-tools 3 rewrites its package DB
-# but keeps the old mtime, and kaniko's snapshotter then skips the file -
-# the image got the patched libraries but the OLD /lib/apk/db/installed, so
-# Trivy (which reads that DB) still reported the fixed CVEs.
 USER root
-RUN apk upgrade --no-cache && touch /lib/apk/db/installed
+RUN apk upgrade --no-cache
 USER 101
 
 RUN rm -f /etc/nginx/conf.d/default.conf
