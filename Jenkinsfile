@@ -4,7 +4,8 @@
 // It validates and builds the whole project without needing AWS or
 // Kubernetes:
 //   Terraform fmt/validate -> Ansible syntax check -> unit tests ->
-//   docker build (3 images) -> Trivy scan -> smoke test of the images
+//   docker build (3 images) -> Trivy scan -> smoke test of all 3 services
+//   together (health checks + nginx reverse-proxy routes)
 //
 // The Kubernetes-native pipelines live next to it and are used by the Jenkins
 // that runs INSIDE the cluster (jenkins/): ci-Jenkinsfile builds with kaniko
@@ -166,6 +167,108 @@ pipeline {
             }
         }
 
+        stage('Smoke test (all 3 services together)') {
+            steps {
+                // Run the three images the way they run in production: on one
+                // private network where the frontend's nginx reaches the others
+                // by the names "backend" and "worker" (see app/frontend/nginx.conf).
+                // Checks each service's /health, then the frontend -> backend and
+                // frontend -> worker reverse-proxy routes end to end.
+                // No host ports are published, so parallel builds never collide.
+                sh '''
+                    set -eu
+                    NET="ci-net-${BUILD_NUMBER}"
+                    docker network create "$NET" >/dev/null
+                    run() {  # $1=service, $2=network alias (optional)
+                      docker run -d --name "ci-${1}-${BUILD_NUMBER}" --network "$NET" \
+                        ${2:+--network-alias "$2"} "erez-cv-devops-${1}:${IMAGE_TAG}" >/dev/null
+                    }
+                    run backend backend
+                    run worker worker
+                    run frontend
+
+                    probe() {  # $1=container service, $2=client (python|wget), $3=URL, $4=label
+                      name="ci-${1}-${BUILD_NUMBER}"
+                      for i in $(seq 1 30); do
+                        if [ "$2" = python ]; then
+                          # urlopen raises on any non-2xx status -> non-zero exit
+                          docker exec "$name" python -c "import urllib.request; urllib.request.urlopen('$3')" >/dev/null 2>&1 && ok=1 || ok=0
+                        else
+                          docker exec "$name" wget -q -O /dev/null "$3" >/dev/null 2>&1 && ok=1 || ok=0
+                        fi
+                        if [ "$ok" = 1 ]; then echo "OK    $4  ($3)"; return 0; fi
+                        sleep 2
+                      done
+                      echo "FAIL  $4  ($3)"; docker logs "$name" 2>&1 | tail -20; return 1
+                    }
+                    probe backend  python http://127.0.0.1:5000/health  "backend  /health"
+                    probe worker   python http://127.0.0.1:5002/health  "worker   /health"
+                    probe frontend wget   http://127.0.0.1:8080/health  "frontend /health"
+                    probe frontend wget   http://127.0.0.1:8080/api/health    "nginx -> backend (/api/health)"
+                    probe frontend wget   http://127.0.0.1:8080/worker/health "nginx -> worker  (/worker/health)"
+                '''
+            }
+        }
+    }
+
+    post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'test-results/*.xml'
+                }
+            }
+        }
+
+        stage('Docker build') {
+            steps {
+                sh '''
+                    set -eu
+                    retry() {  # retry <attempts> <command...>: survive flaky downloads
+                      max="$1"; shift; n=1
+                      until "$@"; do
+                        [ "$n" -ge "$max" ] && return 1
+                        echo "attempt $n failed - retrying in $((n * 10))s"; sleep $((n * 10)); n=$((n + 1))
+                      done
+                    }
+                    for svc in ${SERVICES}; do
+                      # Refresh the base image first (picks up security fixes).
+                      # If the registry is unreachable, fall back to the cached copy.
+                      base="$(awk 'toupper($1)=="FROM" {print $2; exit}' "app/${svc}/Dockerfile")"
+                      retry 3 docker pull -q "$base" || echo "WARNING: could not refresh ${base}; using cached image"
+                      echo "== Building erez-cv-devops-${svc}:${IMAGE_TAG} =="
+                      retry 2 docker build -t "erez-cv-devops-${svc}:${IMAGE_TAG}" "app/${svc}"
+                    done
+                '''
+            }
+        }
+
+        stage('Image scan (Trivy)') {
+            steps {
+                // Same gate as ci-Jenkinsfile: fail on CRITICAL vulnerabilities
+                // that already have a fix available.
+                // Exit codes: 2 = CRITICAL vulnerabilities found (gate fails, no
+                // retry). Trivy itself exits 1 on scanner trouble (DB download or
+                // image-read timeout on a slow Docker socket) -> retry.
+                sh '''
+                    set -u
+                    for svc in ${SERVICES}; do
+                      echo "== Scanning erez-cv-devops-${svc}:${IMAGE_TAG} =="
+                      for attempt in 1 2 3; do
+                        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                          -v trivy-cache:/root/.cache "${TRIVY_IMAGE}" image \
+                          --timeout 15m --severity CRITICAL --ignore-unfixed \
+                          --exit-code 2 --no-progress \
+                          "erez-cv-devops-${svc}:${IMAGE_TAG}"
+                        rc=$?
+                        [ "$rc" -eq 0 ] && break
+                        [ "$rc" -eq 2 ] && { echo "CRITICAL vulnerabilities in ${svc}"; exit 1; }
+                        [ "$attempt" -eq 3 ] && { echo "Trivy failed 3 times (rc=$rc)"; exit "$rc"; }
+                        echo "Trivy error (rc=$rc), retrying in 15s..."; sleep 15
+                      done
+                    done
+                '''
+            }
+        }
+
         stage('Smoke test images') {
             steps {
                 // Start each image and hit its health endpoint from inside the
@@ -202,6 +305,7 @@ pipeline {
                 for svc in backend worker frontend; do
                   docker rm -f "ci-${svc}-${BUILD_NUMBER}" >/dev/null 2>&1 || true
                 done
+                docker network rm "ci-net-${BUILD_NUMBER}" >/dev/null 2>&1 || true
                 # Keep only this build's images; older ci-* tags are pruned.
                 docker images --format '{{.Repository}}:{{.Tag}}' \
                   | grep -E '^erez-cv-devops-(backend|frontend|worker):ci-' \
