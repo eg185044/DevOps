@@ -142,14 +142,25 @@ pipeline {
             steps {
                 // Same gate as ci-Jenkinsfile: fail on CRITICAL vulnerabilities
                 // that already have a fix available.
+                // Exit codes: 2 = CRITICAL vulnerabilities found (gate fails, no
+                // retry). Trivy itself exits 1 on scanner trouble (DB download or
+                // image-read timeout on a slow Docker socket) -> retry.
                 sh '''
-                    set -eu
+                    set -u
                     for svc in ${SERVICES}; do
                       echo "== Scanning erez-cv-devops-${svc}:${IMAGE_TAG} =="
-                      docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-                        -v trivy-cache:/root/.cache "${TRIVY_IMAGE}" image \
-                        --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
-                        "erez-cv-devops-${svc}:${IMAGE_TAG}"
+                      for attempt in 1 2 3; do
+                        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                          -v trivy-cache:/root/.cache "${TRIVY_IMAGE}" image \
+                          --timeout 15m --severity CRITICAL --ignore-unfixed \
+                          --exit-code 2 --no-progress \
+                          "erez-cv-devops-${svc}:${IMAGE_TAG}"
+                        rc=$?
+                        [ "$rc" -eq 0 ] && break
+                        [ "$rc" -eq 2 ] && { echo "CRITICAL vulnerabilities in ${svc}"; exit 1; }
+                        [ "$attempt" -eq 3 ] && { echo "Trivy failed 3 times (rc=$rc)"; exit "$rc"; }
+                        echo "Trivy error (rc=$rc), retrying in 15s..."; sleep 15
+                      done
                     done
                 '''
             }
