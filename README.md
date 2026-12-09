@@ -94,17 +94,17 @@ AWS Cloud  (VPC 10.20.0.0/16)
   |-- PUBLIC TIER (Internet-facing)
   |     |-- Internet Gateway
   |     |-- NAT Gateway (outbound for private tier)
-  |     |-- Public Subnet A (10.20.1.0/24, eu-west-1a)
+  |     |-- Public Subnet A (10.20.1.0/24, eu-north-1a)
   |     |     |-- EC2 Ansible Controller  [Terraform + Ansible]
   |     |     |-- EC2 Frontend: nginx + CV page
-  |     |-- Public Subnet B (10.20.2.0/24, eu-west-1b)
+  |     |-- Public Subnet B (10.20.2.0/24, eu-north-1b)
   |     |-- Network Load Balancer -> Frontend nginx (port 80)
   |
   |-- PRIVATE TIER (No direct internet access)
-  |     |-- Private Subnet A (10.20.3.0/24, eu-west-1a)
+  |     |-- Private Subnet A (10.20.3.0/24, eu-north-1a)
   |     |     |-- EC2 Backend: Flask API in Docker (port 5000)
   |     |     |-- RDS PostgreSQL (port 5432)
-  |     |-- Private Subnet B (10.20.4.0/24, eu-west-1b)
+  |     |-- Private Subnet B (10.20.4.0/24, eu-north-1b)
   |           |-- EC2 Worker: Python worker in Docker (port 5002)
   |           |-- RDS PostgreSQL (Multi-AZ standby)
   |
@@ -141,7 +141,21 @@ Terraform creates the AWS infrastructure:
 - RDS PostgreSQL
 - S3 bucket
 - SNS topic and email subscription
-- Dynamic Ansible inventory output
+- EC2 key pair (registered from `ssh_public_key`, or an existing one via `key_name`)
+- Dynamic Ansible inventory output (`terraform output -raw ansible_inventory`)
+- Optional, `enable_eks = true` (Kubernetes path, Missions 3-5): EKS cluster +
+  node group, ECR repositories, IRSA roles for the app / Jenkins / EBS CSI
+
+All EC2 instances require IMDSv2 (`http_tokens = "required"`) with hop limit 2,
+because the services run in Docker containers and the docker bridge adds one
+network hop between the app and the instance metadata service.
+
+Two switches choose what gets built (each costs money while it exists):
+
+| Variable | Builds | Used by |
+|---|---|---|
+| `enable_ec2_stack` (default `true`) | 4 EC2 + NLB | Ansible path (Projects 1-2) |
+| `enable_eks` (default `true`) | EKS + ECR + IRSA | Helm / Jenkins / observability |
 
 ---
 
@@ -299,11 +313,15 @@ cd-Jenkinsfile             CD pipeline: helm upgrade to k8s/helm/cv-platform, ro
 code .
 ```
 
-### 2. Configure AWS CLI
+### 2. Sign in to the AWS CLI
 
 ```powershell
-aws configure
+aws login --region eu-north-1 --profile cv-platform
+$env:AWS_PROFILE = "cv-platform"
 ```
+
+Short-lived credentials from `aws login` (or IAM Identity Center / SSO) are
+used instead of long-lived access keys - no AWS key is ever stored in a file.
 
 ### 3. Prepare your SSH key
 
@@ -323,17 +341,24 @@ copy terraform\terraform.tfvars.example terraform\terraform.tfvars
 notepad terraform\terraform.tfvars
 ```
 
-Update:
+Update (every variable is described in `terraform/variables.tf`):
 
-```hcl
-key_name              = "erezg01"
-ssh_private_key_path  = "~/.ssh/erezg01.pem"
-allowed_ssh_cidr      = "YOUR_PUBLIC_IP/32"
-sns_email             = "your.mail@example.com"
-db_password           = "StrongPasswordHere!"
-```
+| Variable | Example | Notes |
+|---|---|---|
+| `aws_region` | `eu-north-1` | |
+| `key_name` | `erezg01` | EC2 key pair name; matches `~/.ssh/erezg01.pem` |
+| `ssh_public_key` | output of `ssh-keygen -y -f ~/.ssh/erezg01.pem` | optional - Terraform registers the key pair for you |
+| `allowed_ssh_cidr` | `1.2.3.4/32` | your IP (`curl https://checkip.amazonaws.com`); SSH + EKS API allow-list |
+| `sns_email` | `you@example.com` | confirm the subscription e-mail AWS sends |
+| `db_username` / `db_password` | | password is `sensitive`, never printed |
+| `instance_type` | `t3.micro` | |
+| `enable_ec2_stack` / `enable_eks` | `true` / `false` | see "What Terraform creates" |
 
 ### 5. Run Terraform
+
+No local Terraform install? `./scripts/tf.sh <command>` (Git Bash) runs the
+same commands in the official `hashicorp/terraform` Docker image with your
+`aws login` credentials.
 
 ```powershell
 terraform -chdir=terraform init
@@ -347,8 +372,11 @@ terraform -chdir=terraform output -raw ansible_inventory > ansible\inventory.ini
 
 ```powershell
 $controller = terraform -chdir=terraform output -raw ansible_controller_public_ip
-.\scripts\copy-to-controller.ps1 -ControllerIp $controller -KeyPath "$env:USERPROFILE\.ssh\erezg01.pem"
+.\scripts\copy-to-controller.ps1 -ControllerIp $controller -KeyPath "$env:USERPROFILE\.ssh\erezg01.pem" -CopyKey
 ```
+
+`-CopyKey` installs the SSH key on the controller (`~/.ssh/erezg01.pem`, mode
+600) over SSH: Ansible needs it to reach the private backend/worker servers.
 
 ### 7. SSH to the Ansible Controller
 
@@ -365,28 +393,33 @@ bash scripts/controller_bootstrap.sh
 
 ### 9. Create and encrypt secrets vault
 
+`ansible.cfg` reads the vault password from `ansible/.vault_pass`
+(gitignored), so no `--ask-vault-pass` is needed afterwards.
+
 ```bash
 cd ansible
+echo 'choose-a-vault-password' > .vault_pass && chmod 600 .vault_pass
 cp group_vars/secrets-vault.yml.example group_vars/secrets-vault.yml
+nano group_vars/secrets-vault.yml        # vault_db_password = terraform.tfvars db_password
 ansible-vault encrypt group_vars/secrets-vault.yml
 ```
 
 ### 10. Test connection
 
 ```bash
-ansible all -m ping --ask-vault-pass
+ansible all -m ping
 ```
 
 ### 11. Run nginx role only
 
 ```bash
-ansible-playbook nginx-role-playbook.yml --ask-vault-pass
+ansible-playbook nginx-role-playbook.yml
 ```
 
 ### 12. Run full project
 
 ```bash
-ansible-playbook site.yml --ask-vault-pass
+ansible-playbook -i inventory.ini site.yml
 ```
 
 ### 13. Open CV page
@@ -398,6 +431,20 @@ terraform -chdir=terraform output -raw website_url_nlb
 ```
 
 Open that URL in your browser.
+
+---
+
+## One command: the whole EC2 deployment (bonus)
+
+`scripts/bootstrap_all.sh` runs every step above in order from your laptop -
+Terraform apply, inventory from outputs, copy project + key to the controller,
+`ansible-playbook site.yml` on the controller, then an HTTP smoke test through
+the NLB:
+
+```bash
+export AWS_PROFILE=cv-platform
+./scripts/bootstrap_all.sh          # asks for approval before terraform apply
+```
 
 ---
 
@@ -444,8 +491,13 @@ http://NLB_DNS_NAME/api/sns/publish
 ## Destroy environment
 
 ```powershell
-terraform -chdir=terraform destroy
+terraform -chdir=terraform destroy          # or: ./scripts/tf.sh destroy
 ```
+
+If the Kubernetes path was used (`enable_eks = true`), run
+`./scripts/eks-down.sh` instead: it first deletes the load balancer and EBS
+volumes Kubernetes created (Terraform does not know about them and they
+would block deleting the VPC), then runs `terraform destroy`.
 
 ---
 
@@ -465,7 +517,7 @@ terraform {
   backend "s3" {
     bucket         = "my-org-terraform-state"
     key            = "erez-cv-devops/terraform.tfstate"
-    region         = "eu-west-1"
+    region         = "eu-north-1"
     encrypt        = true
     dynamodb_table = "terraform-state-lock"
   }
@@ -473,6 +525,21 @@ terraform {
 ```
 
 Create the S3 bucket and DynamoDB table once (manually or with a bootstrap Terraform module), then run `terraform init` to migrate existing local state to the remote backend. With this setup, state is encrypted at rest, versioned, and locked during operations so concurrent runs cannot corrupt it.
+
+---
+
+## Problems we hit and how we solved them
+
+| Problem | Cause | Fix |
+|---|---|---|
+| `ansible-playbook` aborted with "Recursive loop detected in template" | `group_vars/all.yml` had `aws_region: "{{ aws_region \| default(...) }}"`; group_vars outrank inventory `[all:vars]`, so the variable referenced itself | Per-environment values now come only from the Terraform-generated inventory |
+| Every Ansible run failed: "Could not load 'yaml' callback plugin" | The `yaml` stdout callback was removed from current Ansible | `stdout_callback = default` + `callback_result_format = yaml` |
+| apt tasks failed on fresh EC2 ("Could not get lock") | `unattended-upgrades` holds the apt lock on first boot | `lock_timeout: 600` on every apt task |
+| App in Docker could not get IAM role credentials for S3/SNS | IMDSv2 replies are dropped after 1 network hop; the docker bridge is a 2nd hop | `metadata_options { http_tokens = "required", http_put_response_hop_limit = 2 }` |
+| Ansible on the controller could not SSH to backend/worker | The SSH key was never copied to the controller | `copy-to-controller.ps1 -CopyKey` / `bootstrap_all.sh` install it with mode 600 |
+| Jenkins CI: Trivy flagged a fixed CVE in the frontend image | Sequential kaniko builds in ONE container leaked files between images (stale Alpine apk DB) | One fresh kaniko container per service |
+| Jenkins CD: server-side dry-run failed | Deployer role lacked `endpoints` read (RBAC forbids granting what you don't hold); a finished migration Job was immutable | Added the permission; migration hook Job deleted on success |
+| Jenkins CI: kaniko step "process apparently never started" | Root with ALL capabilities dropped cannot write the jnlp-owned workspace | Add back only CHOWN/DAC_OVERRIDE/FOWNER/SETUID/SETGID |
 
 ---
 

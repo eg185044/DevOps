@@ -19,8 +19,8 @@ terraform apply
 terraform output
 terraform output -raw ansible_inventory > ansible/inventory.ini
 ansible all -m ping
-ansible-playbook nginx-role-playbook.yml --ask-vault-pass
-ansible-playbook site.yml --ask-vault-pass
+ansible-playbook nginx-role-playbook.yml
+ansible-playbook -i inventory.ini site.yml
 ```
 
 ## Required AWS screenshots

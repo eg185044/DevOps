@@ -34,6 +34,16 @@ variable "key_name" {
   default     = "erezg01"
 }
 
+# Optional: the PUBLIC half of your SSH key (e.g. `ssh-keygen -y -f ~/.ssh/erezg01.pem`).
+# When set, Terraform registers it as EC2 key pair var.key_name itself, so a
+# brand-new account/region needs no manual console step. Leave empty to use a
+# key pair that already exists in the region. A public key is not a secret.
+variable "ssh_public_key" {
+  description = "Public SSH key to register as key pair var.key_name (empty = use an existing key pair)"
+  type        = string
+  default     = ""
+}
+
 # No default on purpose: everyone's "my laptop's IP" is different, and a
 # fallback value here would tempt someone into leaving it as 0.0.0.0/0.
 # Forcing it to come from terraform.tfvars (gitignored) makes the SSH source

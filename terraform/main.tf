@@ -8,7 +8,10 @@ locals {
   }
 
   ec2_count = var.enable_ec2_stack ? 1 : 0
-  ami_id    = var.ami_id != "" ? var.ami_id : try(data.aws_ami.ubuntu[0].id, "")
+  # Key pair the instances use: the one Terraform registers from
+  # var.ssh_public_key, or an existing one named var.key_name.
+  key_name = var.enable_ec2_stack && var.ssh_public_key != "" ? aws_key_pair.main[0].key_name : var.key_name
+  ami_id   = var.ami_id != "" ? var.ami_id : try(data.aws_ami.ubuntu[0].id, "")
 
   # Subnet tags the Kubernetes cloud provider / AWS Load Balancer Controller
   # use to decide where internet-facing (public) and internal (private) load
@@ -441,6 +444,16 @@ resource "aws_db_instance" "postgres" {
   tags                   = merge(local.common_tags, { Name = "${var.project_name}-postgres" })
 }
 
+# SSH access mechanism (assignment: "key pair or another documented access
+# method"). Registered from var.ssh_public_key when provided; otherwise the
+# instances reference an existing key pair called var.key_name.
+resource "aws_key_pair" "main" {
+  count      = var.enable_ec2_stack && var.ssh_public_key != "" ? 1 : 0
+  key_name   = var.key_name
+  public_key = var.ssh_public_key
+  tags       = merge(local.common_tags, { Name = var.key_name })
+}
+
 # The three application servers required by the assignment, one role each,
 # each on its own EC2 instance. Only frontend sits in a public subnet -
 # backend/worker are private and reached only through nginx (see the SGs
@@ -452,8 +465,18 @@ resource "aws_instance" "frontend" {
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.frontend.id]
-  key_name               = var.key_name
-  iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+  key_name               = local.key_name
+
+  # IMDSv2 only (no unauthenticated v1 metadata calls). Hop limit 2 because the
+  # services run in Docker containers: the extra network hop through the
+  # docker bridge would drop IMDS replies at the default limit of 1, and the
+  # app could not fetch the instance-role credentials it uses for S3/SNS.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
 
   tags = merge(local.common_tags, { Name = "${var.project_name}-frontend-nginx", Role = "frontend" })
 }
@@ -464,8 +487,18 @@ resource "aws_instance" "backend" {
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private_a.id
   vpc_security_group_ids = [aws_security_group.app.id]
-  key_name               = var.key_name
-  iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+  key_name               = local.key_name
+
+  # IMDSv2 only (no unauthenticated v1 metadata calls). Hop limit 2 because the
+  # services run in Docker containers: the extra network hop through the
+  # docker bridge would drop IMDS replies at the default limit of 1, and the
+  # app could not fetch the instance-role credentials it uses for S3/SNS.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
 
   tags = merge(local.common_tags, { Name = "${var.project_name}-backend-api", Role = "backend" })
 }
@@ -476,8 +509,18 @@ resource "aws_instance" "worker" {
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private_b.id
   vpc_security_group_ids = [aws_security_group.app.id]
-  key_name               = var.key_name
-  iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+  key_name               = local.key_name
+
+  # IMDSv2 only (no unauthenticated v1 metadata calls). Hop limit 2 because the
+  # services run in Docker containers: the extra network hop through the
+  # docker bridge would drop IMDS replies at the default limit of 1, and the
+  # app could not fetch the instance-role credentials it uses for S3/SNS.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
 
   tags = merge(local.common_tags, { Name = "${var.project_name}-worker", Role = "worker" })
 }
@@ -493,8 +536,18 @@ resource "aws_instance" "ansible" {
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.ansible.id]
-  key_name               = var.key_name
-  iam_instance_profile   = aws_iam_instance_profile.ec2_profile.name
+  key_name               = local.key_name
+
+  # IMDSv2 only (no unauthenticated v1 metadata calls). Hop limit 2 because the
+  # services run in Docker containers: the extra network hop through the
+  # docker bridge would drop IMDS replies at the default limit of 1, and the
+  # app could not fetch the instance-role credentials it uses for S3/SNS.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
+  }
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
 
   user_data = <<-EOF
     #!/bin/bash

@@ -7,11 +7,17 @@
 # network round trip every time.
 - name: Update apt cache
   ansible.builtin.apt:
+    # Fresh EC2 instances run unattended-upgrades on first boot, which
+    # holds the apt lock for a few minutes - wait for it instead of failing.
+    lock_timeout: 600
     update_cache: true
     cache_valid_time: 3600
 
 - name: Install common Linux packages
   ansible.builtin.apt:
+    # Fresh EC2 instances run unattended-upgrades on first boot, which
+    # holds the apt lock for a few minutes - wait for it instead of failing.
+    lock_timeout: 600
     name:
       - curl
       - unzip

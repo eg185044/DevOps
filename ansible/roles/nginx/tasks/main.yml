@@ -6,6 +6,9 @@
 
 - name: Install nginx package
   ansible.builtin.apt:
+    # Fresh EC2 instances run unattended-upgrades on first boot, which
+    # holds the apt lock for a few minutes - wait for it instead of failing.
+    lock_timeout: 600
     name: nginx
     state: present
     update_cache: true

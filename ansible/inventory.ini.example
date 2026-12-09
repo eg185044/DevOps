@@ -19,7 +19,7 @@ worker
 
 [all:vars]
 ansible_python_interpreter=/usr/bin/python3
-aws_region=eu-west-1
+aws_region=eu-north-1
 backend_private_ip=51.85.75.87
 worker_private_ip=51.85.75.86
 rds_endpoint=CHANGE_ME

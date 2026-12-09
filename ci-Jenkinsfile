@@ -113,9 +113,19 @@ for f in files:
 
                         echo "== PromQL semantics: promtool check rules =="
                         python3 -c "
-import tarfile, urllib.request
+import tarfile, time, urllib.error, urllib.request
 url = 'https://github.com/prometheus/prometheus/releases/download/v3.0.1/prometheus-3.0.1.linux-amd64.tar.gz'
-urllib.request.urlretrieve(url, '/tmp/prometheus.tar.gz')
+# ~110 MB download: retry so one truncated transfer (ContentTooShortError)
+# on a flaky network does not fail the whole build.
+for attempt in range(1, 6):
+    try:
+        urllib.request.urlretrieve(url, '/tmp/prometheus.tar.gz')
+        break
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+        if attempt == 5:
+            raise
+        print(f'download attempt {attempt} failed ({e}); retrying in {10 * attempt}s')
+        time.sleep(10 * attempt)
 with tarfile.open('/tmp/prometheus.tar.gz') as t:
     member = next(m for m in t.getmembers() if m.name.endswith('/promtool'))
     member.name = 'promtool'
