@@ -1,41 +1,41 @@
 output "ansible_controller_public_ip" {
-  value = aws_instance.ansible.public_ip
+  value = one(aws_instance.ansible[*].public_ip)
 }
 
 output "frontend_public_ip" {
-  value = aws_instance.frontend.public_ip
+  value = one(aws_instance.frontend[*].public_ip)
 }
 
 output "backend_public_ip" {
-  value = aws_instance.backend.public_ip
+  value = one(aws_instance.backend[*].public_ip)
 }
 
 output "worker_public_ip" {
-  value = aws_instance.worker.public_ip
+  value = one(aws_instance.worker[*].public_ip)
 }
 
 output "frontend_private_ip" {
-  value = aws_instance.frontend.private_ip
+  value = one(aws_instance.frontend[*].private_ip)
 }
 
 output "backend_private_ip" {
-  value = aws_instance.backend.private_ip
+  value = one(aws_instance.backend[*].private_ip)
 }
 
 output "worker_private_ip" {
-  value = aws_instance.worker.private_ip
+  value = one(aws_instance.worker[*].private_ip)
 }
 
 output "website_url_direct" {
-  value = "http://${aws_instance.frontend.public_ip}"
+  value = var.enable_ec2_stack ? "http://${one(aws_instance.frontend[*].public_ip)}" : null
 }
 
 output "website_url_nlb" {
-  value = "http://${aws_lb.frontend_nlb.dns_name}"
+  value = var.enable_ec2_stack ? "http://${one(aws_lb.frontend_nlb[*].dns_name)}" : null
 }
 
 output "nlb_dns_name" {
-  value = aws_lb.frontend_nlb.dns_name
+  value = one(aws_lb.frontend_nlb[*].dns_name)
 }
 
 # Ternary mirrors the create_rds toggle on the resource itself - when RDS is
@@ -61,15 +61,15 @@ output "sns_topic_arn" {
 # ansible/run-terraform.yml) turns this straight into a ready-to-use
 # inventory file - no manual editing of IPs required.
 output "ansible_inventory" {
-  value = <<EOT
+  value = !var.enable_ec2_stack ? "EC2 stack disabled (enable_ec2_stack = false)" : <<EOT
 [frontend]
-frontend ansible_host=${aws_instance.frontend.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${aws_instance.frontend.private_ip}
+frontend ansible_host=${try(aws_instance.frontend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.frontend[0].private_ip, "")}
 
 [backend]
-backend ansible_host=${aws_instance.backend.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${aws_instance.backend.private_ip}
+backend ansible_host=${try(aws_instance.backend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.backend[0].private_ip, "")}
 
 [worker]
-worker ansible_host=${aws_instance.worker.private_ip} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${aws_instance.worker.private_ip}
+worker ansible_host=${try(aws_instance.worker[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.worker[0].private_ip, "")}
 
 [app_servers:children]
 frontend
@@ -79,13 +79,68 @@ worker
 [all:vars]
 ansible_python_interpreter=/usr/bin/python3
 aws_region=${var.aws_region}
-backend_private_ip=${aws_instance.backend.private_ip}
-worker_private_ip=${aws_instance.worker.private_ip}
+backend_private_ip=${try(aws_instance.backend[0].private_ip, "")}
+worker_private_ip=${try(aws_instance.worker[0].private_ip, "")}
 rds_endpoint=${var.create_rds ? aws_db_instance.postgres[0].address : "disabled"}
 db_name=${var.db_name}
 db_username=${var.db_username}
 s3_bucket_name=${aws_s3_bucket.cv.bucket}
 sns_topic_arn=${aws_sns_topic.events.arn}
-frontend_url=http://${aws_lb.frontend_nlb.dns_name}
+frontend_url=http://${try(aws_lb.frontend_nlb[0].dns_name, "")}
 EOT
+}
+
+# ---------------------------------------------------------------------------
+# EKS / Helm / Jenkins hand-off (null when enable_eks = false).
+# scripts/eks-bootstrap.sh reads these with `terraform output -raw ...`.
+# ---------------------------------------------------------------------------
+output "aws_region" {
+  value = var.aws_region
+}
+
+output "eks_cluster_name" {
+  value = one(aws_eks_cluster.main[*].name)
+}
+
+output "eks_kubeconfig_command" {
+  value = var.enable_eks ? "aws eks update-kubeconfig --region ${var.aws_region} --name ${local.eks_cluster_name}" : null
+}
+
+# ECR_REGISTRY for jenkins/scripts/install-jenkins.sh and the pipelines.
+output "ecr_registry" {
+  value = var.enable_eks ? local.ecr_registry : null
+}
+
+# CI_IAM_ROLE_ARN for jenkins/scripts/install-jenkins.sh.
+output "jenkins_ci_role_arn" {
+  value = one(aws_iam_role.ci_ecr_push[*].arn)
+}
+
+output "backend_irsa_role_arn" {
+  value = try(aws_iam_role.app["backend"].arn, null)
+}
+
+output "worker_irsa_role_arn" {
+  value = try(aws_iam_role.app["worker"].arn, null)
+}
+
+# A ready-made Helm values overlay with every AWS-specific setting of the
+# cv-platform chart filled in from real resources (no REPLACE_ME left).
+# image.registry and the DB Secret are supplied by cd-Jenkinsfile
+# (--set image.registry / secrets.create=false), so they are not repeated.
+output "helm_values_aws" {
+  value = !var.enable_eks ? null : <<EOT
+# Generated by Terraform (terraform output -raw helm_values_aws). Do not edit.
+config:
+  awsRegion: ${var.aws_region}
+  s3BucketName: ${aws_s3_bucket.cv.bucket}
+  snsTopicArn: "${aws_sns_topic.events.arn}"
+serviceAccounts:
+  backendIrsaRoleArn: "${aws_iam_role.app["backend"].arn}"
+  workerIrsaRoleArn: "${aws_iam_role.app["worker"].arn}"
+EOT
+}
+
+output "db_username" {
+  value = var.db_username
 }

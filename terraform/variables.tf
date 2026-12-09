@@ -78,3 +78,77 @@ variable "create_rds" {
   type        = bool
   default     = true
 }
+
+# ---------------------------------------------------------------------------
+# Deployment shape. The project has two ways to run the app on AWS:
+#   * EC2 stack (Project 1): 3 app servers + Ansible controller + NLB,
+#     configured by ansible/site.yml.
+#   * EKS (Project 2+): one Kubernetes cluster that the Helm chart, Jenkins
+#     CI/CD and the observability stack deploy into (see eks.tf / ecr.tf).
+# Both share the VPC, RDS, S3 and SNS. Turn off the one you don't need - each
+# costs money while it exists.
+# ---------------------------------------------------------------------------
+variable "enable_ec2_stack" {
+  description = "Create the EC2 app servers, Ansible controller and NLB (Ansible deployment path)"
+  type        = bool
+  default     = true
+}
+
+variable "enable_eks" {
+  description = "Create the EKS cluster, ECR repositories and IRSA roles (Helm/Jenkins deployment path)"
+  type        = bool
+  default     = true
+}
+
+variable "eks_cluster_version" {
+  description = "Kubernetes version for EKS"
+  type        = string
+  default     = "1.34"
+}
+
+variable "eks_node_instance_type" {
+  description = "Instance type for the EKS managed node group"
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "eks_node_desired_size" {
+  description = "Desired number of EKS worker nodes"
+  type        = number
+  default     = 2
+}
+
+variable "eks_node_min_size" {
+  description = "Minimum number of EKS worker nodes"
+  type        = number
+  default     = 1
+}
+
+variable "eks_node_max_size" {
+  description = "Maximum number of EKS worker nodes"
+  type        = number
+  default     = 3
+}
+
+# Who may reach the EKS API server from the internet. Empty = fall back to
+# var.allowed_ssh_cidr (your laptop) - never 0.0.0.0/0 by default. Jenkins
+# runs INSIDE the cluster and uses the private endpoint, so it needs no entry.
+variable "eks_public_access_cidrs" {
+  description = "CIDRs allowed to reach the public EKS API endpoint (default: [allowed_ssh_cidr])"
+  type        = list(string)
+  default     = []
+}
+
+# Namespaces the cv-platform Helm release is deployed to; the IRSA trust
+# policies below only accept ServiceAccounts from these namespaces.
+variable "app_namespaces" {
+  description = "Kubernetes namespaces the cv-platform chart is deployed into"
+  type        = list(string)
+  default     = ["devops-app", "devops-app-dev"]
+}
+
+variable "helm_release_name" {
+  description = "Helm release name of the cv-platform chart (drives ServiceAccount names)"
+  type        = string
+  default     = "cv-platform"
+}

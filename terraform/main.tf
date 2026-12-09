@@ -6,6 +6,16 @@ locals {
     Owner   = var.owner
     Managed = "Terraform"
   }
+
+  ec2_count = var.enable_ec2_stack ? 1 : 0
+  ami_id    = var.ami_id != "" ? var.ami_id : try(data.aws_ami.ubuntu[0].id, "")
+
+  # Subnet tags the Kubernetes cloud provider / AWS Load Balancer Controller
+  # use to decide where internet-facing (public) and internal (private) load
+  # balancers go. Harmless when EKS is disabled.
+  eks_cluster_name = "${var.project_name}-eks"
+  public_elb_tags  = var.enable_eks ? { "kubernetes.io/role/elb" = "1", "kubernetes.io/cluster/${local.eks_cluster_name}" = "shared" } : {}
+  private_elb_tags = var.enable_eks ? { "kubernetes.io/role/internal-elb" = "1", "kubernetes.io/cluster/${local.eks_cluster_name}" = "shared" } : {}
 }
 
 # Looks up the latest Ubuntu 22.04 AMI at apply time instead of hardcoding an
@@ -14,7 +24,7 @@ locals {
 # wins over the dynamic lookup - see aws_instance.* below for the ternary
 # that picks between the two.
 data "aws_ami" "ubuntu" {
-  count       = var.ami_id == "" ? 1 : 0
+  count       = var.enable_ec2_stack && var.ami_id == "" ? 1 : 0
   most_recent = true
   owners      = ["099720109477"] # Canonical
 
@@ -62,7 +72,7 @@ resource "aws_subnet" "public_a" {
   cidr_block              = "10.20.1.0/24"
   availability_zone       = "${var.aws_region}a"
   map_public_ip_on_launch = true
-  tags                    = merge(local.common_tags, { Name = "${var.project_name}-public-a" })
+  tags                    = merge(local.common_tags, local.public_elb_tags, { Name = "${var.project_name}-public-a" })
 }
 
 resource "aws_subnet" "public_b" {
@@ -70,7 +80,7 @@ resource "aws_subnet" "public_b" {
   cidr_block              = "10.20.2.0/24"
   availability_zone       = "${var.aws_region}b"
   map_public_ip_on_launch = true
-  tags                    = merge(local.common_tags, { Name = "${var.project_name}-public-b" })
+  tags                    = merge(local.common_tags, local.public_elb_tags, { Name = "${var.project_name}-public-b" })
 }
 
 # Sends all outbound traffic from the public subnets straight to the
@@ -105,14 +115,14 @@ resource "aws_subnet" "private_a" {
   vpc_id            = aws_vpc.main.id
   cidr_block        = "10.20.3.0/24"
   availability_zone = "${var.aws_region}a"
-  tags              = merge(local.common_tags, { Name = "${var.project_name}-private-a" })
+  tags              = merge(local.common_tags, local.private_elb_tags, { Name = "${var.project_name}-private-a" })
 }
 
 resource "aws_subnet" "private_b" {
   vpc_id            = aws_vpc.main.id
   cidr_block        = "10.20.4.0/24"
   availability_zone = "${var.aws_region}b"
-  tags              = merge(local.common_tags, { Name = "${var.project_name}-private-b" })
+  tags              = merge(local.common_tags, local.private_elb_tags, { Name = "${var.project_name}-private-b" })
 }
 
 # Private subnets still need OUTBOUND internet access (apt/docker package
@@ -288,6 +298,19 @@ resource "aws_security_group" "rds" {
     security_groups = [aws_security_group.app.id]
   }
 
+  # EKS pods (backend/worker) - managed node groups use the cluster security
+  # group, so trusting it on 5432 admits exactly the cluster's nodes/pods.
+  dynamic "ingress" {
+    for_each = var.enable_eks ? [aws_eks_cluster.main[0].vpc_config[0].cluster_security_group_id] : []
+    content {
+      description     = "PostgreSQL from EKS pods"
+      from_port       = 5432
+      to_port         = 5432
+      protocol        = "tcp"
+      security_groups = [ingress.value]
+    }
+  }
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -424,7 +447,8 @@ resource "aws_db_instance" "postgres" {
 # above). All three carry the ec2_profile IAM role so the app can call
 # S3/SNS without static credentials.
 resource "aws_instance" "frontend" {
-  ami                    = var.ami_id == "" ? data.aws_ami.ubuntu[0].id : var.ami_id
+  count                  = local.ec2_count
+  ami                    = local.ami_id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.frontend.id]
@@ -435,7 +459,8 @@ resource "aws_instance" "frontend" {
 }
 
 resource "aws_instance" "backend" {
-  ami                    = var.ami_id == "" ? data.aws_ami.ubuntu[0].id : var.ami_id
+  count                  = local.ec2_count
+  ami                    = local.ami_id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private_a.id
   vpc_security_group_ids = [aws_security_group.app.id]
@@ -446,7 +471,8 @@ resource "aws_instance" "backend" {
 }
 
 resource "aws_instance" "worker" {
-  ami                    = var.ami_id == "" ? data.aws_ami.ubuntu[0].id : var.ami_id
+  count                  = local.ec2_count
+  ami                    = local.ami_id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.private_b.id
   vpc_security_group_ids = [aws_security_group.app.id]
@@ -462,7 +488,8 @@ resource "aws_instance" "worker" {
 # it. Everything after this point (nginx, backend/worker containers, env
 # files) is Ansible's job, not Terraform's - see ansible/site.yml.
 resource "aws_instance" "ansible" {
-  ami                    = var.ami_id == "" ? data.aws_ami.ubuntu[0].id : var.ami_id
+  count                  = local.ec2_count
+  ami                    = local.ami_id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public_a.id
   vpc_security_group_ids = [aws_security_group.ansible.id]
@@ -489,6 +516,7 @@ resource "aws_instance" "ansible" {
 # Balancer is used rather than an ALB since there's a single TCP target and
 # no need for HTTP-layer routing.
 resource "aws_lb" "frontend_nlb" {
+  count              = local.ec2_count
   name               = substr("${var.project_name}-nlb", 0, 32)
   internal           = false
   load_balancer_type = "network"
@@ -498,6 +526,7 @@ resource "aws_lb" "frontend_nlb" {
 }
 
 resource "aws_lb_target_group" "frontend_http" {
+  count       = local.ec2_count
   name        = substr("${var.project_name}-tg-80", 0, 32)
   port        = 80
   protocol    = "TCP"
@@ -514,18 +543,57 @@ resource "aws_lb_target_group" "frontend_http" {
 }
 
 resource "aws_lb_target_group_attachment" "frontend" {
-  target_group_arn = aws_lb_target_group.frontend_http.arn
-  target_id        = aws_instance.frontend.id
+  count            = local.ec2_count
+  target_group_arn = aws_lb_target_group.frontend_http[0].arn
+  target_id        = aws_instance.frontend[0].id
   port             = 80
 }
 
 resource "aws_lb_listener" "http" {
-  load_balancer_arn = aws_lb.frontend_nlb.arn
+  count             = local.ec2_count
+  load_balancer_arn = aws_lb.frontend_nlb[0].arn
   port              = 80
   protocol          = "TCP"
 
   default_action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.frontend_http.arn
+    target_group_arn = aws_lb_target_group.frontend_http[0].arn
   }
+}
+
+# The EC2 stack became optional (count = local.ec2_count). These tell
+# Terraform that an existing un-indexed resource IS index [0] now, so a
+# state created before the change is migrated in place - not destroyed and
+# re-created.
+moved {
+  from = aws_instance.frontend
+  to   = aws_instance.frontend[0]
+}
+moved {
+  from = aws_instance.backend
+  to   = aws_instance.backend[0]
+}
+moved {
+  from = aws_instance.worker
+  to   = aws_instance.worker[0]
+}
+moved {
+  from = aws_instance.ansible
+  to   = aws_instance.ansible[0]
+}
+moved {
+  from = aws_lb.frontend_nlb
+  to   = aws_lb.frontend_nlb[0]
+}
+moved {
+  from = aws_lb_target_group.frontend_http
+  to   = aws_lb_target_group.frontend_http[0]
+}
+moved {
+  from = aws_lb_target_group_attachment.frontend
+  to   = aws_lb_target_group_attachment.frontend[0]
+}
+moved {
+  from = aws_lb_listener.http
+  to   = aws_lb_listener.http[0]
 }

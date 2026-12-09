@@ -13,6 +13,11 @@ terraform {
       source  = "hashicorp/random"
       version = "~> 3.6"
     }
+    # Reads the EKS OIDC issuer's TLS certificate for the IRSA identity provider.
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
   }
 }
 

@@ -266,9 +266,18 @@ jenkins:
                       - { name: "HELM_DATA_HOME", value: "/tmp/helm/data" }
                     volumeMounts:
                       - { name: "scratch", mountPath: "/tmp" }
+                      # Optional per-cluster Helm overlay (AWS ARNs, bucket, topic),
+                      # created by scripts/eks-bootstrap.sh from `terraform output
+                      # helm_values_aws`. Set HELM_EXTRA_VALUES=/helm-overlay/values.yaml
+                      # to use it. Absent on local clusters (optional: true).
+                      - { name: "helm-overlay", mountPath: "/helm-overlay", readOnly: true }
                 volumes:
                   - name: "scratch"
                     emptyDir: {}
+                  - name: "helm-overlay"
+                    configMap:
+                      name: "cv-platform-helm-overlay"
+                      optional: true
   globalNodeProperties:
     - envVars:
         env:
