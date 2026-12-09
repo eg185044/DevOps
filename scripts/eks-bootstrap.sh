@@ -41,7 +41,12 @@ if ! helm version >/dev/null 2>&1; then
   done
 fi
 
-tfout() { ./scripts/tf.sh output -raw "$1" | tr -d '\r'; }
+# TF_OUTPUT_DIR (set by the Jenkinsfile): one file per output, so this script
+# needs no Terraform/state of its own.
+tfout() {
+  if [ -n "${TF_OUTPUT_DIR:-}" ]; then cat "$TF_OUTPUT_DIR/$1"
+  else ./scripts/tf.sh output -raw "$1" | tr -d '\r'; fi
+}
 
 echo "==> Reading Terraform outputs"
 REGION="$(tfout aws_region)"
@@ -51,7 +56,7 @@ CI_ROLE="$(tfout jenkins_ci_role_arn)"
 RDS_HOST="$(tfout rds_endpoint)"
 DB_USER="$(tfout db_username)"
 OVERLAY="$(mktemp)"; trap 'rm -f "$OVERLAY"' EXIT
-./scripts/tf.sh output -raw helm_values_aws | tr -d '\r' > "$OVERLAY"
+tfout helm_values_aws > "$OVERLAY"
 [ -n "$CLUSTER" ] && [ "$CLUSTER" != "null" ] || { echo "enable_eks is false - nothing to bootstrap." >&2; exit 1; }
 echo "    cluster=$CLUSTER region=$REGION registry=$ECR_REGISTRY rds=$RDS_HOST"
 

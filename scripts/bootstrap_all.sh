@@ -19,14 +19,24 @@
 #   ansible/.vault_pass                             (vault password, chmod 600)
 #   ansible/group_vars/secrets-vault.yml            (ansible-vault encrypted)
 #   ~/.ssh/<key_name>.pem                           (override with SSH_KEY=...)
+#
+# Used by the Jenkinsfile (DEPLOY=ansible) with:
+#   SKIP_TERRAFORM=1      Jenkins already ran plan/apply in its own stages
+#   TF_OUTPUT_DIR=<dir>   one file per `terraform output` (no Terraform needed here)
+#   SSH_EXTRA_OPTS="..."  extra ssh/scp options (e.g. a per-build known_hosts)
 set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root
 
 KEY="${SSH_KEY:-$HOME/.ssh/erezg01.pem}"
 REMOTE_DIR=aws-devops-cv-platform
 SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
+# shellcheck disable=SC2206  # word-splitting of extra options is intended
+[ -n "${SSH_EXTRA_OPTS:-}" ] && SSH_OPTS+=(${SSH_EXTRA_OPTS})
+SKIP_TERRAFORM="${SKIP_TERRAFORM:-0}"
 
-for f in terraform/terraform.tfvars ansible/.vault_pass ansible/group_vars/secrets-vault.yml "$KEY"; do
+PREREQS=(ansible/.vault_pass ansible/group_vars/secrets-vault.yml "$KEY")
+[ "$SKIP_TERRAFORM" = 1 ] || PREREQS+=(terraform/terraform.tfvars)
+for f in "${PREREQS[@]}"; do
   [ -f "$f" ] || { echo "Missing prerequisite: $f (see the header of this script)" >&2; exit 1; }
 done
 head -1 ansible/group_vars/secrets-vault.yml | grep -q '^\$ANSIBLE_VAULT' || {
@@ -34,20 +44,32 @@ head -1 ansible/group_vars/secrets-vault.yml | grep -q '^\$ANSIBLE_VAULT' || {
   exit 1
 }
 
-echo "==> 1/6  Terraform"
-./scripts/tf.sh init -input=false
-./scripts/tf.sh validate
-if [ "${AUTO_APPROVE:-0}" = "1" ]; then
-  ./scripts/tf.sh apply -input=false -auto-approve
+if [ "$SKIP_TERRAFORM" = 1 ]; then
+  echo "==> 1/6  Terraform skipped (SKIP_TERRAFORM=1)"
 else
-  ./scripts/tf.sh apply -input=false
+  echo "==> 1/6  Terraform"
+  ./scripts/tf.sh init -input=false
+  ./scripts/tf.sh validate
+  if [ "${AUTO_APPROVE:-0}" = "1" ]; then
+    ./scripts/tf.sh apply -input=false -auto-approve
+  else
+    ./scripts/tf.sh apply -input=false
+  fi
 fi
-out() { ./scripts/tf.sh output -raw "$1" | tr -d '\r'; }
+out() {
+  if [ -n "${TF_OUTPUT_DIR:-}" ]; then cat "$TF_OUTPUT_DIR/$1"
+  else ./scripts/tf.sh output -raw "$1" | tr -d '\r'; fi
+}
 
 echo "==> 2/6  Ansible inventory from Terraform outputs"
 out ansible_inventory > ansible/inventory.ini
 CTRL="$(out ansible_controller_public_ip)"
 URL="$(out website_url_nlb)"
+[ -n "$CTRL" ] || { echo "No Ansible controller in the Terraform outputs (enable_ec2_stack = false?)" >&2; exit 1; }
+# The inventory points Ansible at ~/.ssh/<key_name>.pem on the controller,
+# so the key is copied under that name whatever the local file is called.
+KEY_NAME="$(grep -o 'ansible_ssh_private_key_file=[^ ]*' ansible/inventory.ini | head -1 | sed 's#.*/##')"
+KEY_NAME="${KEY_NAME:-$(basename "$KEY")}"
 echo "    controller=$CTRL  url=$URL"
 
 echo "==> 3/6  Waiting for the controller (SSH + cloud-init installs Ansible)"
@@ -62,10 +84,11 @@ tar -czf - \
   --exclude .git --exclude terraform/.terraform \
   --exclude 'terraform/*.tfstate' --exclude 'terraform/*.tfstate.*' \
   --exclude terraform/tfplan --exclude terraform/terraform.tfvars \
+  --exclude .tfout --exclude .known_hosts \
   . | ssh "${SSH_OPTS[@]}" "ubuntu@$CTRL" \
   "rm -rf ~/$REMOTE_DIR && mkdir -p ~/$REMOTE_DIR && tar -xzf - -C ~/$REMOTE_DIR && chmod 600 ~/$REMOTE_DIR/ansible/.vault_pass"
-scp "${SSH_OPTS[@]}" -q "$KEY" "ubuntu@$CTRL:~/.ssh/$(basename "$KEY")"
-ssh "${SSH_OPTS[@]}" "ubuntu@$CTRL" "chmod 600 ~/.ssh/$(basename "$KEY")"
+scp "${SSH_OPTS[@]}" -q "$KEY" "ubuntu@$CTRL:~/.ssh/$KEY_NAME"
+ssh "${SSH_OPTS[@]}" "ubuntu@$CTRL" "chmod 600 ~/.ssh/$KEY_NAME"
 
 echo "==> 5/6  Ansible (on the controller)"
 ssh "${SSH_OPTS[@]}" "ubuntu@$CTRL" \

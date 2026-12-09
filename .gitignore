@@ -36,3 +36,13 @@ __pycache__/
 # Claude Code
 .claude/
 CLAUDE.md
+
+# Secrets/artifacts of the Jenkinsfile + scripts/jenkins-credentials.sh
+**/group_vars/secrets-vault.yml
+**/group_vars/vault.yml
+.tfout/
+.known_hosts
+.kube/
+tfplan.txt
+tf-outputs.txt
+ansible-deploy.txt

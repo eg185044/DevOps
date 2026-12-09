@@ -4,6 +4,13 @@
 terraform {
   required_version = ">= 1.5.0"
 
+  # State is a local file. With no extra flags it is ./terraform.tfstate
+  # (laptop runs via scripts/tf.sh). The Jenkinsfile moves it out of the
+  # throw-away build workspace into JENKINS_HOME so it survives every build:
+  #   terraform init -backend-config="path=/var/jenkins_home/tf-state/cv-platform/terraform.tfstate"
+  # Use ONE of the two places per environment - they are separate states.
+  backend "local" {}
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
