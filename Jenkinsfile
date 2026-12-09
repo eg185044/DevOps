@@ -119,9 +119,20 @@ pipeline {
             steps {
                 sh '''
                     set -eu
+                    retry() {  # retry <attempts> <command...>: survive flaky downloads
+                      max="$1"; shift; n=1
+                      until "$@"; do
+                        [ "$n" -ge "$max" ] && return 1
+                        echo "attempt $n failed - retrying in $((n * 10))s"; sleep $((n * 10)); n=$((n + 1))
+                      done
+                    }
                     for svc in ${SERVICES}; do
+                      # Refresh the base image first (picks up security fixes).
+                      # If the registry is unreachable, fall back to the cached copy.
+                      base="$(awk 'toupper($1)=="FROM" {print $2; exit}' "app/${svc}/Dockerfile")"
+                      retry 3 docker pull -q "$base" || echo "WARNING: could not refresh ${base}; using cached image"
                       echo "== Building erez-cv-devops-${svc}:${IMAGE_TAG} =="
-                      docker build --pull -t "erez-cv-devops-${svc}:${IMAGE_TAG}" "app/${svc}"
+                      retry 2 docker build -t "erez-cv-devops-${svc}:${IMAGE_TAG}" "app/${svc}"
                     done
                 '''
             }
