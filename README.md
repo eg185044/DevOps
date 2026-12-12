@@ -448,45 +448,52 @@ export AWS_PROFILE=cv-platform
 
 ---
 
-## Run it all from Jenkins (Terraform -> Ansible or Kubernetes)
+## Run it from Jenkins - 4 steps
 
-The root `Jenkinsfile` turns the local Jenkins (http://localhost:8080, job
-`final_aws_devops_project`) into the control panel for the whole project.
-Open the job -> **Build with Parameters**:
+The root `Jenkinsfile` makes the local Jenkins (http://localhost:8080, job
+`final_aws_devops_project`) the control panel. Open the job ->
+**Build with Parameters** -> pick one `ACTION`:
 
-| Parameter | Values | What it does |
-|---|---|---|
-| `RUN_CI` | on/off | fmt/validate, Ansible syntax check, unit tests, build 3 images, Trivy, smoke test - no AWS needed |
-| `TF_ACTION` | `none` / `plan` / `apply` / `destroy` | Terraform against AWS. The plan is printed and archived (`tfplan.txt`); apply/destroy then wait for your **Proceed** click |
-| `ENABLE_EC2_STACK` | on/off | VPC + 3 app EC2s + Ansible controller + NLB + RDS (Projects 1-2) |
-| `ENABLE_EKS` | on/off | EKS + node group + ECR + IRSA (about $7/day extra) |
-| `DEPLOY` | `none` / `ansible` / `k8s` / `both` | `ansible` = `site.yml` on the 3 EC2s via the controller + NLB smoke test; `k8s` = ingress-nginx, namespaces, DB secret and the in-cluster Jenkins that builds to ECR and deploys the Helm chart |
-| `AUTO_APPROVE` | on/off | skip the manual approval |
-
-Typical runs:
+| ACTION | What happens |
+|---|---|
+| `ci` (default) | Terraform validate, Ansible syntax check, unit tests, build 3 images, Trivy, smoke test. No AWS needed |
+| `1-create-ec2` | **PATH A:** Terraform plan -> you click **Proceed** -> apply (VPC, 4 Ubuntu 22.04 EC2s, NLB, RDS, S3, SNS, schedule) -> outputs -> Ansible on the controller -> SSH:22 -> frontend/backend/worker -> smoke test of the NLB URL |
+| `2-remove-ec2` | Terraform destroy plan -> **Proceed** -> destroy everything step 1 created |
+| `3-start-ec2` | Start all 4 EC2 servers now |
+| `4-stop-ec2` | Stop all 4 EC2 servers now |
+| `plan` | Terraform plan only (changes nothing) |
 
 ```text
-1. TF_ACTION=plan                                   -> review tfplan.txt
-2. TF_ACTION=apply   DEPLOY=ansible                 -> EC2 project, live on the NLB URL
-3. TF_ACTION=apply   ENABLE_EKS=on  DEPLOY=k8s      -> add EKS and the Helm/Jenkins stack
-4. TF_ACTION=none    DEPLOY=ansible                 -> re-run Ansible only
-5. TF_ACTION=destroy (same ENABLE_* as last apply)  -> Kubernetes cleanup, then terraform destroy
+PATH A (Imperative Push):
+Git Repo --> Terraform Apply --> Output IPs --> Ansible Controller --SSH (22)--> EC2 Instances
+
+PATH B (Declarative GitOps Pull):
+Git Repo (k8s/helm/) <-- ArgoCD Sync (Pull) --> Kubernetes Cluster (Pods / Services / Ingress)
 ```
 
-One-time setup - store the secrets as Jenkins credentials (straight from
-your disk into Jenkins, never into Git):
+**08:00-22:00 schedule.** Step 1 also creates two Amazon EventBridge Scheduler
+rules (`terraform/schedule.tf`): start the 4 servers at 08:00 and stop them at
+22:00 (`Asia/Jerusalem`). They run inside AWS, so they work even when the
+laptop and Jenkins are off and need no long-lived keys. Steps 3/4 do the same
+on demand. After a restart the private IPs, Docker, nginx and the app
+containers come back by themselves; the public IPs change, so use the NLB URL.
+Change the times with `ec2_start_cron` / `ec2_stop_cron` / `schedule_timezone`,
+or turn it off with `ec2_schedule_enabled = false`.
+
+**One-time setup** - store the secrets as Jenkins credentials (from your disk
+straight into Jenkins, never into Git):
 
 ```bash
-aws login --profile cv-platform
+aws login --region eu-north-1 --profile cv-platform
 ./scripts/jenkins-credentials.sh        # aws-credentials, cv-platform-tfvars, ec2-ssh-key,
                                         # ansible-vault-pass, ansible-secrets-vault
 ./scripts/jenkins-credentials.sh aws    # after every new `aws login` (the session expires)
 ```
 
 Terraform state for Jenkins runs lives in the Jenkins volume
-(`/var/jenkins_home/tf-state/cv-platform/terraform.tfstate`), so it survives
-the per-build workspace cleanup. It is a different state from laptop runs of
-`scripts/tf.sh`: manage one environment from one place.
+(`/var/jenkins_home/tf-state/cv-platform/terraform.tfstate`) so it survives
+the per-build workspace cleanup. It is separate from laptop runs of
+`scripts/tf.sh`: manage the environment from one place.
 
 ---
 

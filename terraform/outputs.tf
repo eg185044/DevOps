@@ -144,3 +144,7 @@ EOT
 output "db_username" {
   value = var.db_username
 }
+
+output "ec2_schedule" {
+  value = local.ec2_schedule_on ? "EC2 servers start ${var.ec2_start_cron} and stop ${var.ec2_stop_cron} (${var.schedule_timezone})" : "No EC2 schedule (ec2_schedule_enabled = false)"
+}

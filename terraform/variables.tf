@@ -162,3 +162,28 @@ variable "helm_release_name" {
   type        = string
   default     = "cv-platform"
 }
+
+# --- Office-hours schedule for the EC2 servers (schedule.tf) ---------------
+variable "ec2_schedule_enabled" {
+  description = "Start the 4 EC2 servers every morning and stop them every night (saves ~60% of the EC2 bill)."
+  type        = bool
+  default     = true
+}
+
+variable "schedule_timezone" {
+  description = "IANA time zone for the start/stop schedule."
+  type        = string
+  default     = "Asia/Jerusalem"
+}
+
+variable "ec2_start_cron" {
+  description = "EventBridge Scheduler expression for starting the servers (default 08:00 daily)."
+  type        = string
+  default     = "cron(0 8 * * ? *)"
+}
+
+variable "ec2_stop_cron" {
+  description = "EventBridge Scheduler expression for stopping the servers (default 22:00 daily)."
+  type        = string
+  default     = "cron(0 22 * * ? *)"
+}

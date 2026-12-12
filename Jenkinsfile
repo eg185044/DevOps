@@ -1,35 +1,30 @@
-// Jenkinsfile - pipeline for a STANDALONE Jenkins with access to a Docker
-// daemon (the local docker-compose Jenkins on http://localhost:8080).
+// Jenkinsfile - the local Jenkins (http://localhost:8080, job
+// final_aws_devops_project). "Build with Parameters" -> pick ONE ACTION:
 //
-// One parameterised job drives the whole project ("Build with Parameters"):
+//   ci            validate + unit-test + build + Trivy + smoke-test the 3 images
+//                 (no AWS needed; also what a plain "Build Now" does)
+//   1-create-ec2  PATH A: Terraform apply (VPC, 4 EC2 Ubuntu 22.04, NLB, RDS,
+//                 S3, SNS, 08:00-22:00 schedule) -> outputs -> Ansible on the
+//                 controller -> SSH:22 -> configures frontend/backend/worker
+//   2-remove-ec2  Terraform destroy of everything step 1 created
+//   3-start-ec2   start the 4 EC2 servers now (AWS also does it daily at 08:00)
+//   4-stop-ec2    stop the 4 EC2 servers now  (AWS also does it daily at 22:00)
+//   plan          Terraform plan only - shows what 1-create-ec2 would change
 //
-//   RUN_CI     Terraform fmt/validate -> Ansible syntax check -> unit tests ->
-//              docker build (3 images) -> Trivy scan -> smoke test of all 3
-//              services together. Needs no AWS access.
-//   TF_ACTION  none | plan | apply | destroy  - Terraform against AWS.
-//              apply/destroy always show the plan first and wait for a human
-//              "Proceed" click (unless AUTO_APPROVE). State lives in
-//              JENKINS_HOME, so it survives the per-build workspace cleanup.
-//   DEPLOY     none | ansible | k8s | both - what runs on the infrastructure:
-//                ansible = Projects 1-2: Ansible (via the controller EC2)
-//                          configures nginx/backend/worker on the 3 EC2s
-//                k8s     = EKS: ingress-nginx, namespaces, DB secret, the
-//                          in-cluster Jenkins (ci-/cd-Jenkinsfile) that builds
-//                          to ECR and deploys the Helm chart
+// Steps 1 and 2 print the plan and wait for a "Proceed" click (AUTO_APPROVE
+// skips it). Terraform state lives in JENKINS_HOME, not in the workspace.
 //
-// Jenkins credentials it uses (create them once with
-// scripts/jenkins-credentials.sh - nothing secret is in Git):
-//   aws-credentials        Secret file  AWS shared-credentials file
+// PATH B (Kubernetes) is GitOps: ArgoCD pulls k8s/helm/ from Git into the
+// cluster - see argocd/ and scripts/local-up.sh. It is not driven from here.
+//
+// Jenkins credentials (create with ./scripts/jenkins-credentials.sh):
+//   aws-credentials        Secret file  (refresh after each `aws login`)
 //   cv-platform-tfvars     Secret file  terraform/terraform.tfvars
-//   ec2-ssh-key            SSH key      ~/.ssh/<key_name>.pem       (ansible)
-//   ansible-vault-pass     Secret file  ansible/.vault_pass         (ansible)
-//   ansible-secrets-vault  Secret file  encrypted secrets-vault.yml (ansible)
+//   ec2-ssh-key            SSH key      ~/.ssh/<key_name>.pem
+//   ansible-vault-pass     Secret file  ansible/.vault_pass
+//   ansible-secrets-vault  Secret file  encrypted secrets-vault.yml
 //
-// The Kubernetes-native pipelines (ci-Jenkinsfile / cd-Jenkinsfile) are what
-// the Jenkins INSIDE the cluster runs after DEPLOY=k8s installs it.
-//
-// Every tool (terraform, ansible, python, trivy, aws, kubectl, helm) runs in
-// a throwaway container; Jenkins itself only needs the Docker CLI.
+// Every tool runs in a throwaway container; Jenkins only needs the Docker CLI.
 
 // Terraform against the persistent state file in JENKINS_HOME.
 def TF_INIT = '''
@@ -80,31 +75,20 @@ def checkCredentials(List ids) {
 }
 
 pipeline {
-    // The controller node: it has the Docker CLI. (A Windows agent can't run
-    // the Linux `sh` steps below.)
-    agent { label 'built-in' }
+    agent { label 'built-in' }   // the controller has the Docker CLI
 
     parameters {
-        booleanParam(name: 'RUN_CI', defaultValue: true,
-            description: 'Validate, unit-test, build, scan and smoke-test the 3 images (no AWS needed).')
-        choice(name: 'TF_ACTION', choices: ['none', 'plan', 'apply', 'destroy'],
-            description: 'Terraform against AWS. apply/destroy show the plan and wait for approval.')
-        booleanParam(name: 'ENABLE_EC2_STACK', defaultValue: true,
-            description: 'Terraform: VPC + 3 app EC2s + Ansible controller + NLB + RDS (Projects 1-2).')
-        booleanParam(name: 'ENABLE_EKS', defaultValue: false,
-            description: 'Terraform: EKS cluster + node group + ECR + IRSA (~$7/day extra). Needed for DEPLOY=k8s.')
-        choice(name: 'DEPLOY', choices: ['none', 'ansible', 'k8s', 'both'],
-            description: 'After Terraform: ansible = configure the EC2 servers; k8s = bootstrap EKS (ingress, Jenkins, Helm chart).')
-        booleanParam(name: 'K8S_OBSERVABILITY', defaultValue: false,
-            description: 'DEPLOY=k8s only: also install Prometheus/Grafana/Alertmanager.')
+        choice(name: 'ACTION',
+               choices: ['ci', '1-create-ec2', '2-remove-ec2', '3-start-ec2', '4-stop-ec2', 'plan'],
+               description: 'ci = build/test only. 1 = create EC2 + Ansible, 2 = remove EC2, 3 = start EC2, 4 = stop EC2, plan = Terraform plan only.')
         booleanParam(name: 'AUTO_APPROVE', defaultValue: false,
-            description: 'Skip the manual approval before terraform apply/destroy.')
+               description: 'Skip the manual approval before terraform apply/destroy.')
     }
 
     options {
         timestamps()
-        timeout(time: 120, unit: 'MINUTES')   // an EKS create/destroy alone takes ~20 min
-        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 90, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
         disableConcurrentBuilds()             // one writer for the Terraform state
     }
 
@@ -116,33 +100,18 @@ pipeline {
         TRIVY_IMAGE = 'aquasec/trivy:0.56.2'
         TF_STATE_DIR = '/var/jenkins_home/tf-state/cv-platform'
         TF_IN_AUTOMATION = '1'
-        AWS_EC2_METADATA_DISABLED = 'true'    // not on EC2 - don't wait for IMDS
+        AWS_EC2_METADATA_DISABLED = 'true'
     }
 
     stages {
-        stage('Run plan') {
+        stage('Check inputs') {
             steps {
                 script {
-                    def ansible = params.DEPLOY in ['ansible', 'both']
-                    def k8s = params.DEPLOY in ['k8s', 'both']
-                    echo "RUN_CI=${params.RUN_CI}  TF_ACTION=${params.TF_ACTION}  DEPLOY=${params.DEPLOY}  " +
-                         "ENABLE_EC2_STACK=${params.ENABLE_EC2_STACK}  ENABLE_EKS=${params.ENABLE_EKS}"
-                    if (params.TF_ACTION == 'destroy' && params.DEPLOY != 'none') {
-                        error('DEPLOY must be "none" when TF_ACTION=destroy.')
-                    }
-                    if (params.TF_ACTION == 'apply' && ansible && !params.ENABLE_EC2_STACK) {
-                        error('DEPLOY=ansible needs ENABLE_EC2_STACK=true.')
-                    }
-                    if (params.TF_ACTION == 'apply' && k8s && !params.ENABLE_EKS) {
-                        error('DEPLOY=k8s needs ENABLE_EKS=true.')
-                    }
+                    def a = params.ACTION ?: 'ci'   // timer/SCM builds without parameters
+                    echo "ACTION=${a}  AUTO_APPROVE=${params.AUTO_APPROVE}"
                     def needed = []
-                    if (params.TF_ACTION != 'none' || params.DEPLOY != 'none') {
-                        needed += ['aws-credentials', 'cv-platform-tfvars']
-                    }
-                    if (ansible) {
-                        needed += ['ec2-ssh-key', 'ansible-vault-pass', 'ansible-secrets-vault']
-                    }
+                    if (a != 'ci') { needed += ['aws-credentials', 'cv-platform-tfvars'] }
+                    if (a == '1-create-ec2') { needed += ['ec2-ssh-key', 'ansible-vault-pass', 'ansible-secrets-vault'] }
                     checkCredentials(needed)
                     sh 'git log -1 --format="Commit %h by %an: %s"'
                 }
@@ -150,7 +119,7 @@ pipeline {
         }
 
         stage('CI') {
-            when { expression { params.RUN_CI } }
+            when { expression { (params.ACTION ?: 'ci') == 'ci' } }
             stages {
                 stage('Terraform fmt + validate') {
                     agent {
@@ -325,67 +294,32 @@ pipeline {
         stage('Terraform plan') {
             when {
                 beforeAgent true
-                expression { params.TF_ACTION in ['plan', 'apply', 'destroy'] }
+                expression { params.ACTION in ['plan', '1-create-ec2', '2-remove-ec2'] }
             }
-            agent {
-                docker {
-                    image "${TF_IMAGE}"
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
+            agent { docker { image "${TF_IMAGE}"; args '--entrypoint='; reuseNode true } }
             steps {
                 script {
                     withAws {
                         sh TF_INIT + '''
                             set -eu
-                            [ "$TF_ACTION" = destroy ] && MODE=-destroy || MODE=
+                            [ "$ACTION" = 2-remove-ec2 ] && MODE=-destroy || MODE=
                             terraform -chdir=terraform plan -input=false -no-color -lock-timeout=5m $MODE \\
-                              -var-file="$TFVARS" \\
-                              -var "enable_ec2_stack=$ENABLE_EC2_STACK" -var "enable_eks=$ENABLE_EKS" \\
+                              -var-file="$TFVARS" -var enable_ec2_stack=true -var enable_eks=false \\
                               -out=tfplan
                             terraform -chdir=terraform show -no-color tfplan > tfplan.txt
-                        ''' + TF_OUTPUTS   // outputs of the CURRENT state (needed by the cleanup before destroy)
+                        '''
                     }
                 }
             }
-            post {
-                always { archiveArtifacts artifacts: 'tfplan.txt, tf-outputs.txt', allowEmptyArchive: true }
-            }
+            post { always { archiveArtifacts artifacts: 'tfplan.txt', allowEmptyArchive: true } }
         }
 
         stage('Approve') {
-            when { expression { params.TF_ACTION in ['apply', 'destroy'] && !params.AUTO_APPROVE } }
+            when { expression { params.ACTION in ['1-create-ec2', '2-remove-ec2'] && !params.AUTO_APPROVE } }
             steps {
                 timeout(time: 30, unit: 'MINUTES') {
-                    input message: "terraform ${params.TF_ACTION}: review the plan above (or tfplan.txt under Build Artifacts). Proceed?",
-                          ok: "Yes - ${params.TF_ACTION}"
-                }
-            }
-        }
-
-        // Kubernetes creates AWS resources Terraform doesn't know about (the
-        // ingress NLB, EBS volumes for PVCs). Remove them through Kubernetes
-        // before Terraform deletes the cluster, or the VPC delete hangs.
-        stage('Kubernetes cleanup') {
-            when {
-                beforeAgent true
-                expression { params.TF_ACTION == 'destroy' || (params.TF_ACTION == 'apply' && !params.ENABLE_EKS) }
-                expression { fileExists('.tfout/eks_cluster_name') && readFile('.tfout/eks_cluster_name').trim() != '' }
-            }
-            agent {
-                dockerfile {
-                    dir 'ci/tools'
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
-            environment { KUBECONFIG = "${env.WORKSPACE}/.kube/config" }
-            steps {
-                script {
-                    withAws {
-                        sh 'SKIP_TERRAFORM=1 TF_OUTPUT_DIR="$WORKSPACE/.tfout" ./scripts/eks-down.sh'
-                    }
+                    input message: "${params.ACTION}: review the Terraform plan above (tfplan.txt under Build Artifacts). Proceed?",
+                          ok: "Yes - ${params.ACTION}"
                 }
             }
         }
@@ -393,71 +327,44 @@ pipeline {
         stage('Terraform apply') {
             when {
                 beforeAgent true
-                expression { params.TF_ACTION in ['apply', 'destroy'] }
+                expression { params.ACTION in ['1-create-ec2', '2-remove-ec2'] }
             }
-            agent {
-                docker {
-                    image "${TF_IMAGE}"
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
+            agent { docker { image "${TF_IMAGE}"; args '--entrypoint='; reuseNode true } }
             steps {
                 script {
                     withAws {
-                        sh '''
-                            set -eu
-                            terraform -chdir=terraform apply -input=false -no-color -lock-timeout=5m tfplan
-                        ''' + TF_OUTPUTS
+                        sh 'terraform -chdir=terraform apply -input=false -no-color -lock-timeout=5m tfplan' + TF_OUTPUTS
                     }
                 }
             }
-            post {
-                always { archiveArtifacts artifacts: 'tf-outputs.txt', allowEmptyArchive: true }
-            }
+            post { always { archiveArtifacts artifacts: 'tf-outputs.txt', allowEmptyArchive: true } }
         }
 
-        stage('Terraform outputs') {
+        stage('Start EC2') {
             when {
                 beforeAgent true
-                expression { params.TF_ACTION == 'none' && params.DEPLOY != 'none' }
+                // 1-create-ec2 too: after 22:00 the servers may be stopped by the schedule.
+                expression { params.ACTION in ['1-create-ec2', '3-start-ec2'] }
             }
-            agent {
-                docker {
-                    image "${TF_IMAGE}"
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
+            agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
-                script {
-                    withAws { sh TF_INIT + TF_OUTPUTS }
-                }
-            }
-            post {
-                always { archiveArtifacts artifacts: 'tf-outputs.txt', allowEmptyArchive: true }
+                script { withAws { sh './scripts/ec2-power.sh start' } }
             }
         }
 
-        stage('Deploy: Ansible -> EC2') {
+        stage('Ansible -> EC2 (SSH 22)') {
             when {
                 beforeAgent true
-                expression { params.DEPLOY in ['ansible', 'both'] && params.TF_ACTION != 'destroy' }
+                expression { params.ACTION == '1-create-ec2' }
             }
-            agent {
-                dockerfile {
-                    dir 'ci/tools'
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
+            agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
                 withCredentials([sshUserPrivateKey(credentialsId: 'ec2-ssh-key', keyFileVariable: 'SSH_KEY'),
                                  file(credentialsId: 'ansible-vault-pass', variable: 'VAULT_PASS_FILE'),
                                  file(credentialsId: 'ansible-secrets-vault', variable: 'VAULT_SECRETS_FILE')]) {
-                    // bootstrap_all.sh steps 2-6: inventory from the outputs, ship the
-                    // repo to the Ansible controller, run site.yml there (backend,
-                    // worker and RDS are private), smoke-test the public NLB.
+                    // bootstrap_all.sh steps 2-6: inventory from Terraform outputs,
+                    // ship the repo to the Ansible controller, run site.yml there
+                    // (backend/worker/RDS are private), smoke-test the public NLB.
                     sh '''#!/bin/bash
                         set -euo pipefail
                         install -m 600 "$VAULT_PASS_FILE" ansible/.vault_pass
@@ -476,33 +383,14 @@ pipeline {
             }
         }
 
-        stage('Deploy: Kubernetes -> EKS') {
+        stage('Stop EC2') {
             when {
                 beforeAgent true
-                expression { params.DEPLOY in ['k8s', 'both'] && params.TF_ACTION != 'destroy' }
+                expression { params.ACTION == '4-stop-ec2' }
             }
-            agent {
-                dockerfile {
-                    dir 'ci/tools'
-                    args '--entrypoint='
-                    reuseNode true
-                }
-            }
-            environment { KUBECONFIG = "${env.WORKSPACE}/.kube/config" }
+            agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
-                script {
-                    withAws {
-                        sh '''#!/bin/bash
-                            set -euo pipefail
-                            [ -s .tfout/eks_cluster_name ] || { echo "No EKS cluster in the Terraform state - run TF_ACTION=apply with ENABLE_EKS=true" >&2; exit 1; }
-                            DB_PASSWORD="$(sed -n -E 's/^[[:space:]]*db_password[[:space:]]*=[[:space:]]*"([^"]*)".*/\\1/p' "$TFVARS" | head -1)"
-                            [ -n "$DB_PASSWORD" ] || { echo "db_password not found in the cv-platform-tfvars credential" >&2; exit 1; }
-                            export DB_PASSWORD
-                            OBS=""; [ "$K8S_OBSERVABILITY" = true ] && OBS=--observability
-                            TF_OUTPUT_DIR="$WORKSPACE/.tfout" GIT_REPO_URL="$GIT_URL" ./scripts/eks-bootstrap.sh $OBS
-                        '''
-                    }
-                }
+                script { withAws { sh './scripts/ec2-power.sh stop' } }
             }
         }
     }
@@ -522,14 +410,7 @@ pipeline {
             cleanWs()
         }
         success {
-            script {
-                if (params.RUN_CI) {
-                    echo "CI OK - images erez-cv-devops-{${env.SERVICES.replace(' ', ',')}}:${env.IMAGE_TAG}"
-                }
-                if (params.TF_ACTION != 'none') {
-                    echo "terraform ${params.TF_ACTION} OK - see tfplan.txt / tf-outputs.txt under Build Artifacts"
-                }
-            }
+            echo "ACTION=${params.ACTION} OK"
         }
     }
 }
