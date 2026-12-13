@@ -61,9 +61,21 @@ add() {  # add <file|sshKey> <id> <name-or-user> <description> <path>
 }
 skip() { echo "SKIP  $1"; }
 
-# --- AWS session -> shared-credentials file with [default] and [cv-platform]
+# --- AWS -> shared-credentials file with [default], [cv-platform], [glikerez-eu-north-1]
 if [ "$ONLY" = all ] || [ "$ONLY" = aws ]; then
-  if aws configure export-credentials --profile "$AWS_PROFILE" --format process > "$WORK/aws.json" 2>/dev/null; then
+  # Preferred: 1-hour credentials of the Jenkins deploy role
+  # (scripts/aws-jenkins-role.sh). Fallback: the 15-minute `aws login` session.
+  ROLE_ARN="$(aws iam get-role --profile "$AWS_PROFILE" --role-name "${JENKINS_AWS_ROLE:-jenkins-cv-platform-deployer}" \
+    --query Role.Arn --output text 2>/dev/null || true)"
+  GOT=false
+  if [ -n "$ROLE_ARN" ] && [ "$ROLE_ARN" != None ] &&
+     aws sts assume-role --profile "$AWS_PROFILE" --role-arn "$ROLE_ARN" --role-session-name jenkins-local \
+       --duration-seconds 3600 --query Credentials --output json > "$WORK/aws.json" 2>/dev/null; then
+    echo "AWS   using role $ROLE_ARN (1 hour)"; GOT=true
+  elif aws configure export-credentials --profile "$AWS_PROFILE" --format process > "$WORK/aws.json" 2>/dev/null; then
+    echo "AWS   WARNING: short-lived sign-in credentials - run scripts/aws-jenkins-role.sh once for 1-hour sessions"; GOT=true
+  fi
+  if $GOT; then
     "$PY" - "$WORK/aws.json" "$WORK/aws-credentials" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1]))
