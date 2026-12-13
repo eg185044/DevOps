@@ -9,7 +9,7 @@
 #   aws-credentials        <- `aws configure export-credentials --profile $AWS_PROFILE`
 #                             (short-lived: re-run with `aws` after every `aws login`)
 #   cv-platform-tfvars     <- terraform/terraform.tfvars
-#   ec2-ssh-key            <- $SSH_KEY (default ~/.ssh/erezg01.pem), user ubuntu
+#   ec2-ssh-key            <- $SSH_KEY (default ~/.ssh/glikerez-eu-north-1), user ubuntu
 #   ansible-vault-pass     <- ansible/.vault_pass            (generated if missing)
 #   ansible-secrets-vault  <- ansible/group_vars/secrets-vault.yml, encrypted
 #                             (generated if missing: db_password from tfvars +
@@ -29,7 +29,7 @@ if [ -z "${JENKINS_PASSWORD:-}" ] && [ -f "$HOME/jenkins-server/.env" ]; then
 fi
 : "${JENKINS_PASSWORD:?Set JENKINS_PASSWORD (Jenkins admin password)}"
 AWS_PROFILE="${AWS_PROFILE:-cv-platform}"
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/erezg01.pem}"
+SSH_KEY="${SSH_KEY:-$HOME/.ssh/glikerez-eu-north-1}"
 TFVARS=terraform/terraform.tfvars
 PY="$(command -v python3 || command -v python)"
 

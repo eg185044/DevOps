@@ -31,10 +31,10 @@ variable "instance_type" {
 variable "key_name" {
   description = "Existing AWS EC2 key pair name"
   type        = string
-  default     = "erezg01"
+  default     = "glikerez-eu-north-1"
 }
 
-# Optional: the PUBLIC half of your SSH key (e.g. `ssh-keygen -y -f ~/.ssh/erezg01.pem`).
+# Optional: the PUBLIC half of your SSH key (e.g. `cat ~/.ssh/glikerez-eu-north-1.pub`).
 # When set, Terraform registers it as EC2 key pair var.key_name itself, so a
 # brand-new account/region needs no manual console step. Leave empty to use a
 # key pair that already exists in the region. A public key is not a secret.

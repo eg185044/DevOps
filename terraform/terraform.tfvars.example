@@ -2,7 +2,7 @@
 aws_region       = "eu-north-1"
 project_name     = "erez-cv-devops"
 owner            = "Erez Glik"
-key_name         = "erezg01"            # existing EC2 key pair (EC2 stack only)
+key_name         = "glikerez-eu-north-1" # EC2 key pair name (created from ssh_public_key)
 allowed_ssh_cidr = "YOUR_PUBLIC_IP/32"  # also the default EKS API allow-list
 sns_email        = "your.email@example.com"
 db_name          = "erezcv"

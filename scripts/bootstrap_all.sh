@@ -27,7 +27,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root
 
-KEY="${SSH_KEY:-$HOME/.ssh/erezg01.pem}"
+KEY="${SSH_KEY:-$HOME/.ssh/glikerez-eu-north-1}"
 REMOTE_DIR=aws-devops-cv-platform
 SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
 # shellcheck disable=SC2206  # word-splitting of extra options is intended
