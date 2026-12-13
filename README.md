@@ -589,6 +589,41 @@ edit IPs by hand - generate the inventory from the outputs:
 
 ---
 
+## Grafana Cloud dashboard (Path A monitoring)
+
+```text
+backend :5000/metrics --+
+worker  :5002/metrics --+--> Grafana Alloy (on each EC2, by Ansible) --remote_write--> Grafana Cloud --> dashboard
+server CPU/mem/disk   --+
+```
+
+- `ansible/roles/monitoring` installs **Grafana Alloy** on frontend, backend and
+  worker. It scrapes the apps' Prometheus metrics and the server metrics and
+  pushes them to Grafana Cloud (outbound HTTPS - private servers go out via
+  the NAT gateway, no inbound port is opened).
+- `observability/dashboards/ec2-grafana-cloud.json` - 13 panels: services up,
+  availability, p95 latency, request/error rate per endpoint, latency
+  percentiles, CV views, running version, CPU / memory / disk / network /
+  uptime per server.
+
+Setup (once, ~5 minutes):
+
+1. Grafana Cloud portal -> your stack -> **Prometheus -> Details**: copy the
+   *Remote Write Endpoint* and *Username / Instance ID*; create an access-policy
+   token with `metrics:write`.
+2. `./scripts/grafana-cloud-setup.sh` - paste the three values (the token is
+   hidden); they go into the encrypted Ansible Vault and the Jenkins credential.
+3. Jenkins -> `1-create-ec2` (plan shows no changes) -> Proceed -> Ansible
+   installs Alloy.
+4. Grafana Cloud -> **Dashboards -> New -> Import** -> upload
+   `observability/dashboards/ec2-grafana-cloud.json` -> pick the
+   `grafanacloud-<stack>-prom` data source.
+
+The role is skipped while the Grafana values are not in the Vault, so the
+deployment works the same without Grafana Cloud.
+
+---
+
 ## How to verify
 
 Get the URL from Terraform (or from `tf-outputs.txt` in the Jenkins build artifacts):

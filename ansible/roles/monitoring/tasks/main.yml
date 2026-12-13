@@ -1,0 +1,47 @@
+---
+# Grafana Alloy: ships metrics from each EC2 server to Grafana Cloud.
+#   - server metrics (CPU, memory, disk, network) - built-in unix exporter
+#   - app metrics: backend :5000/metrics, worker :5002/metrics (Prometheus)
+# Runs only when the Grafana Cloud vars are in the Vault (see site.yml and
+# README "Grafana Cloud dashboard"); otherwise the play skips this role.
+
+- name: Create the apt keyrings folder
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Add the Grafana apt signing key
+  ansible.builtin.get_url:
+    url: https://apt.grafana.com/gpg.key
+    dest: /etc/apt/keyrings/grafana.asc
+    mode: "0644"
+
+- name: Add the Grafana apt repository
+  ansible.builtin.apt_repository:
+    repo: "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main"
+    filename: grafana
+    state: present
+
+- name: Install Grafana Alloy
+  ansible.builtin.apt:
+    name: alloy
+    state: present
+    update_cache: true
+    lock_timeout: 600
+
+- name: Configure Alloy (scrape + remote_write to Grafana Cloud)
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: "0640"          # holds the Grafana Cloud token
+  no_log: true
+  notify: Restart alloy
+
+- name: Enable and start Alloy
+  ansible.builtin.systemd:
+    name: alloy
+    enabled: true
+    state: started

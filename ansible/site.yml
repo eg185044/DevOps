@@ -112,3 +112,17 @@
       retries: 5
       delay: 3
       until: nginx_health.status == 200
+
+# Optional: Grafana Cloud monitoring (Grafana Alloy on every app server).
+# Skipped unless vault_grafana_cloud_token is set in secrets-vault.yml -
+# add it with ./scripts/grafana-cloud-setup.sh.
+- name: Ship metrics to Grafana Cloud
+  hosts: app_servers
+  become: true
+  vars_files:
+    - group_vars/secrets-vault.yml
+  vars:
+    app_metrics_port: "{{ backend_port if 'backend' in group_names else (worker_port if 'worker' in group_names else '') }}"
+  roles:
+    - role: monitoring
+      when: (vault_grafana_cloud_token | default('')) | length > 0
