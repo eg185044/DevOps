@@ -42,7 +42,11 @@ import com.cloudbees.plugins.credentials.SystemCredentialsProvider
 import org.jenkinsci.plugins.plaincredentials.impl.FileCredentialsImpl
 import com.cloudbees.jenkins.plugins.sshcredentials.impl.BasicSSHUserPrivateKey
 def p = SystemCredentialsProvider.getInstance()
-def put = { c -> p.getCredentials().removeAll { it.id == c.id }; p.getCredentials().add(c); println "saved ${c.id}" }
+// The list is copy-on-write (no iterator.remove), so replace by find + remove.
+def put = { c ->
+  def old = p.getCredentials().find { it.id == c.id }
+  if (old != null) { p.getCredentials().remove(old) }
+  p.getCredentials().add(c); println "saved ${c.id}" }
 def b64 = { String s -> Base64.getDecoder().decode(s) }
 def file = { String id, String name, String desc, String data ->
   put(new FileCredentialsImpl(CredentialsScope.GLOBAL, id, desc, name, SecretBytes.fromBytes(b64(data)))) }
