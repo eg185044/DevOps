@@ -1,11 +1,11 @@
 # Copy this project to the Ansible Controller EC2 instance.
 #
-#   .\scripts\copy-to-controller.ps1 -ControllerIp <ip> -KeyPath "$env:USERPROFILE\.ssh\erezg01.pem" -CopyKey
+#   .\scripts\copy-to-controller.ps1 -ControllerIp <ip> -KeyPath "$env:USERPROFILE\.ssh\glikerez-eu-north-1" -CopyKey
 #
 # -CopyKey also installs the SSH private key on the controller as
 # ~/.ssh/<key file name> (chmod 600). Ansible on the controller needs it to SSH
 # into frontend/backend/worker over their private IPs - the generated
-# inventory points at ~/.ssh/erezg01.pem. The key travels only over SSH (scp)
+# inventory points at ~/.ssh/<key_name> (same file name as -KeyPath). The key travels only over SSH (scp)
 # and is never written into the project archive or Git.
 # Without -CopyKey, connect with agent forwarding instead (ssh -A) and load the
 # key into your local ssh-agent first (ssh-add).

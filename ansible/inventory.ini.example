@@ -1,16 +1,16 @@
-# Static inventory example using the IPs you provided.
-# Use this only if these servers already exist and are reachable by SSH.
+# Static inventory example (placeholder private IPs). Run it from the Ansible
+# controller inside the VPC - backend/worker have private IPs only.
 # For Terraform-created AWS servers, generate inventory with:
 # terraform -chdir=terraform output -raw ansible_inventory > ansible/inventory.ini
 
 [frontend]
-frontend ansible_host=51.85.75.88 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1.pem
+frontend ansible_host=10.20.1.10 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1
 
 [backend]
-backend ansible_host=51.85.75.87 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1.pem
+backend ansible_host=10.20.3.10 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1
 
 [worker]
-worker ansible_host=51.85.75.86 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1.pem
+worker ansible_host=10.20.4.10 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/glikerez-eu-north-1
 
 [app_servers:children]
 frontend
@@ -20,11 +20,11 @@ worker
 [all:vars]
 ansible_python_interpreter=/usr/bin/python3
 aws_region=eu-north-1
-backend_private_ip=51.85.75.87
-worker_private_ip=51.85.75.86
+backend_private_ip=10.20.3.10
+worker_private_ip=10.20.4.10
 rds_endpoint=CHANGE_ME
 db_name=erezcv
 db_username=erezadmin
 s3_bucket_name=CHANGE_ME
 sns_topic_arn=CHANGE_ME
-frontend_url=http://51.85.75.88
+frontend_url=http://NLB_DNS_NAME

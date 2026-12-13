@@ -8,16 +8,16 @@
   ansible.builtin.file:
     path: "{{ app_root }}/backend"
     state: directory
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0755"
 
 - name: Copy backend application
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../app/backend/"
     dest: "{{ app_root }}/backend/"
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0644"
 
 # mode 0600: this file ends up containing DB_PASSWORD and the Flask secret
@@ -27,8 +27,8 @@
   ansible.builtin.template:
     src: backend.env.j2
     dest: "{{ app_root }}/backend/.env"
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0600"
 
 - name: Build backend Docker image

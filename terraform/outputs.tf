@@ -63,13 +63,13 @@ output "sns_topic_arn" {
 output "ansible_inventory" {
   value = !var.enable_ec2_stack ? "EC2 stack disabled (enable_ec2_stack = false)" : <<EOT
 [frontend]
-frontend ansible_host=${try(aws_instance.frontend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.frontend[0].private_ip, "")}
+frontend ansible_host=${try(aws_instance.frontend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name} private_ip=${try(aws_instance.frontend[0].private_ip, "")}
 
 [backend]
-backend ansible_host=${try(aws_instance.backend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.backend[0].private_ip, "")}
+backend ansible_host=${try(aws_instance.backend[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name} private_ip=${try(aws_instance.backend[0].private_ip, "")}
 
 [worker]
-worker ansible_host=${try(aws_instance.worker[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name}.pem private_ip=${try(aws_instance.worker[0].private_ip, "")}
+worker ansible_host=${try(aws_instance.worker[0].private_ip, "")} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/${var.key_name} private_ip=${try(aws_instance.worker[0].private_ip, "")}
 
 [app_servers:children]
 frontend

@@ -12,7 +12,7 @@
 
   vars:
     terraform_dir: "../terraform"
-    terraform_workspace: "dev"
+    terraform_workspace: "default"   # same state as scripts/tf.sh (one state per place, see README)
     terraform_action: "plan"  # plan | apply | destroy
 
   pre_tasks:

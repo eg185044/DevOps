@@ -344,11 +344,15 @@ pipeline {
             steps {
                 script {
                     withAws {
-                        sh 'terraform -chdir=terraform apply -input=false -no-color -lock-timeout=5m tfplan' + TF_OUTPUTS
+                        // tfapply.txt = grading evidence ("Apply complete! Resources: ...")
+                        sh '''
+                            set -eu -o pipefail
+                            terraform -chdir=terraform apply -input=false -no-color -lock-timeout=5m tfplan | tee tfapply.txt
+                        ''' + TF_OUTPUTS
                     }
                 }
             }
-            post { always { archiveArtifacts artifacts: 'tf-outputs.txt', allowEmptyArchive: true } }
+            post { always { archiveArtifacts artifacts: 'tfapply.txt, tf-outputs.txt', allowEmptyArchive: true } }
         }
 
         stage('Start EC2') {

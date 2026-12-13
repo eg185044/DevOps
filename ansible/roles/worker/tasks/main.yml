@@ -7,24 +7,24 @@
   ansible.builtin.file:
     path: "{{ app_root }}/worker"
     state: directory
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0755"
 
 - name: Copy worker application
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../app/worker/"
     dest: "{{ app_root }}/worker/"
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0644"
 
 - name: Render worker env file
   ansible.builtin.template:
     src: worker.env.j2
     dest: "{{ app_root }}/worker/.env"
-    owner: ubuntu
-    group: ubuntu
+    owner: "{{ app_user }}"
+    group: "{{ app_user }}"
     mode: "0600"
 
 - name: Build worker Docker image
