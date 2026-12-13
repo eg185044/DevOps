@@ -10,7 +10,7 @@
 #   6. Smoke test - curl the public NLB URL
 #
 # Run from your laptop (Git Bash on Windows, Linux or macOS):
-#   export AWS_PROFILE=cv-platform          # after `aws login`
+#   export AWS_PROFILE=glikerez-eu-north-1          # after `aws login`
 #   ./scripts/bootstrap_all.sh              # asks before terraform apply
 #   AUTO_APPROVE=1 ./scripts/bootstrap_all.sh
 #

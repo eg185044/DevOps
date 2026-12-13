@@ -6,11 +6,11 @@
 # exist, `terraform destroy` hangs on the VPC/subnets and the volumes keep
 # billing. So: remove them through Kubernetes first, then destroy.
 #
-#   AWS_PROFILE=cv-platform ./scripts/eks-down.sh
+#   AWS_PROFILE=glikerez-eu-north-1 ./scripts/eks-down.sh
 #   SKIP_TERRAFORM=1 TF_OUTPUT_DIR=.tfout ./scripts/eks-down.sh   # Kubernetes cleanup only (Jenkinsfile)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export AWS_PROFILE="${AWS_PROFILE:-cv-platform}"
+export AWS_PROFILE="${AWS_PROFILE:-glikerez-eu-north-1}"
 
 if ! helm version >/dev/null 2>&1; then
   for d in "${LOCALAPPDATA:-}"/Microsoft/WinGet/Packages/Helm.Helm_*/windows-amd64 \

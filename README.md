@@ -316,7 +316,7 @@ code .
 ### 2. Sign in to the AWS CLI
 
 ```powershell
-aws login --region eu-north-1 --profile cv-platform
+aws login --region eu-north-1 --profile glikerez-eu-north-1
 $env:AWS_PROFILE = "cv-platform"
 ```
 
@@ -495,7 +495,7 @@ or turn it off with `ec2_schedule_enabled = false`.
 straight into Jenkins, never into Git):
 
 ```bash
-aws login --region eu-north-1 --profile cv-platform
+aws login --region eu-north-1 --profile glikerez-eu-north-1
 ./scripts/jenkins-credentials.sh        # aws-credentials, cv-platform-tfvars, ec2-ssh-key,
                                         # ansible-vault-pass, ansible-secrets-vault
 ./scripts/jenkins-credentials.sh aws    # after every new `aws login` (the session expires)

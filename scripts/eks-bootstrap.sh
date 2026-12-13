@@ -3,7 +3,7 @@
 # the Helm chart, Jenkins CI/CD and (optionally) observability run on it.
 # Idempotent - safe to re-run.
 #
-#   export AWS_PROFILE=cv-platform
+#   export AWS_PROFILE=glikerez-eu-north-1
 #   DB_PASSWORD='<same as terraform.tfvars db_password>' ./scripts/eks-bootstrap.sh [--observability]
 #
 # Steps:
@@ -27,7 +27,7 @@ for arg in "$@"; do
   esac
 done
 
-export AWS_PROFILE="${AWS_PROFILE:-cv-platform}"
+export AWS_PROFILE="${AWS_PROFILE:-glikerez-eu-north-1}"
 DB_PASSWORD="${DB_PASSWORD:?Set DB_PASSWORD to the RDS password (terraform.tfvars db_password)}"
 RELEASE=cv-platform
 APP_NAMESPACES="devops-app-dev devops-app"

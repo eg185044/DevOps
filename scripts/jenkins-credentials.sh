@@ -17,7 +17,7 @@
 #
 # Env: JENKINS_URL (http://localhost:8080), JENKINS_USER (admin),
 #      JENKINS_PASSWORD (default: JENKINS_ADMIN_PASSWORD in ~/jenkins-server/.env),
-#      AWS_PROFILE (cv-platform), SSH_KEY.
+#      AWS_PROFILE (glikerez-eu-north-1), SSH_KEY.
 set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root
 
@@ -28,7 +28,7 @@ if [ -z "${JENKINS_PASSWORD:-}" ] && [ -f "$HOME/jenkins-server/.env" ]; then
   JENKINS_PASSWORD="$(sed -n 's/^JENKINS_ADMIN_PASSWORD=//p' "$HOME/jenkins-server/.env" | tr -d '\r"')"
 fi
 : "${JENKINS_PASSWORD:?Set JENKINS_PASSWORD (Jenkins admin password)}"
-AWS_PROFILE="${AWS_PROFILE:-cv-platform}"
+AWS_PROFILE="${AWS_PROFILE:-glikerez-eu-north-1}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/glikerez-eu-north-1}"
 TFVARS=terraform/terraform.tfvars
 PY="$(command -v python3 || command -v python)"
@@ -68,7 +68,7 @@ if [ "$ONLY" = all ] || [ "$ONLY" = aws ]; then
 import json, sys
 d = json.load(open(sys.argv[1]))
 lines = []
-for profile in ("default", "cv-platform"):
+for profile in ("default", "cv-platform", "glikerez-eu-north-1"):
     lines += [f"[{profile}]", f"aws_access_key_id = {d['AccessKeyId']}",
               f"aws_secret_access_key = {d['SecretAccessKey']}"]
     if d.get("SessionToken"):

@@ -2,8 +2,8 @@
 # Run Terraform for ./terraform without installing it: uses the official
 # hashicorp/terraform image when no local `terraform` binary exists.
 #
-#   AWS_PROFILE=cv-platform ./scripts/tf.sh plan -out=tfplan
-#   AWS_PROFILE=cv-platform ./scripts/tf.sh apply tfplan
+#   AWS_PROFILE=glikerez-eu-north-1 ./scripts/tf.sh plan -out=tfplan
+#   AWS_PROFILE=glikerez-eu-north-1 ./scripts/tf.sh apply tfplan
 #
 # AWS credentials: short-lived keys are exported from your CLI session
 # (`aws login` / SSO) with `aws configure export-credentials` and passed to
@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../terraform"
 
 TF_IMAGE="${TF_IMAGE:-hashicorp/terraform:1.13.5}"
-export AWS_PROFILE="${AWS_PROFILE:-cv-platform}"
+export AWS_PROFILE="${AWS_PROFILE:-glikerez-eu-north-1}"
 
 if command -v terraform >/dev/null 2>&1; then
   exec terraform "$@"

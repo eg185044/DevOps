@@ -2,7 +2,7 @@
 # Start / stop / show the project's 4 EC2 servers (ansible-controller,
 # frontend, backend, worker). Jenkins steps 3/4 call this; it also works by hand:
 #
-#   AWS_PROFILE=cv-platform ./scripts/ec2-power.sh start|stop|status
+#   AWS_PROFILE=glikerez-eu-north-1 ./scripts/ec2-power.sh start|stop|status
 #
 # Region and project name come from AWS_REGION / PROJECT_NAME, else from
 # terraform/terraform.tfvars ($TFVARS). Servers are found by the tags
