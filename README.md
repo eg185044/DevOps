@@ -450,9 +450,20 @@ export AWS_PROFILE=cv-platform
 
 ## Run it from Jenkins - 4 steps
 
-The root `Jenkinsfile` makes the local Jenkins (http://localhost:8080, job
-`final_aws_devops_project`) the control panel. Open the job ->
-**Build with Parameters** -> pick one `ACTION`:
+The root `Jenkinsfile` makes the local Jenkins (http://localhost:8080) the
+control panel. `./jenkins/local/create-jobs.sh` (jobs as code) creates the
+view **CV Platform** with one job per task - one click each, all running the
+same Jenkinsfile from Git:
+
+| Jenkins job | Task |
+|---|---|
+| `final_aws_devops_project` | CI - build, test, scan, smoke test (also has the `ACTION` menu below) |
+| `1-create-ec2` | create with Terraform + Ansible |
+| `2-remove-ec2` | delete with Terraform |
+| `3-start-ec2` | start the 4 servers |
+| `4-stop-ec2` | stop the 4 servers |
+
+The same tasks as the `ACTION` parameter of `final_aws_devops_project`:
 
 | ACTION | What happens |
 |---|---|

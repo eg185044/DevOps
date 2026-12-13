@@ -11,6 +11,9 @@
 //   4-stop-ec2    stop the 4 EC2 servers now  (AWS also does it daily at 22:00)
 //   plan          Terraform plan only - shows what 1-create-ec2 would change
 //
+// jenkins/local/create-jobs.sh also creates one job per step, named
+// 1-create-ec2 ... 4-stop-ec2: one click each, same Jenkinsfile.
+//
 // Steps 1 and 2 print the plan and wait for a "Proceed" click (AUTO_APPROVE
 // skips it). Terraform state lives in JENKINS_HOME, not in the workspace.
 //
@@ -25,6 +28,9 @@
 //   ansible-secrets-vault  Secret file  encrypted secrets-vault.yml
 //
 // Every tool runs in a throwaway container; Jenkins only needs the Docker CLI.
+
+// Everything this Jenkinsfile can do; a job with one of these names runs it.
+def ACTIONS = ['ci', '1-create-ec2', '2-remove-ec2', '3-start-ec2', '4-stop-ec2', 'plan']
 
 // Terraform against the persistent state file in JENKINS_HOME.
 def TF_INIT = '''
@@ -79,7 +85,7 @@ pipeline {
 
     parameters {
         choice(name: 'ACTION',
-               choices: ['ci', '1-create-ec2', '2-remove-ec2', '3-start-ec2', '4-stop-ec2', 'plan'],
+               choices: ['ci', '1-create-ec2', '2-remove-ec2', '3-start-ec2', '4-stop-ec2', 'plan'],   // = ACTIONS
                description: 'ci = build/test only. 1 = create EC2 + Ansible, 2 = remove EC2, 3 = start EC2, 4 = stop EC2, plan = Terraform plan only.')
         booleanParam(name: 'AUTO_APPROVE', defaultValue: false,
                description: 'Skip the manual approval before terraform apply/destroy.')
@@ -107,7 +113,12 @@ pipeline {
         stage('Check inputs') {
             steps {
                 script {
-                    def a = params.ACTION ?: 'ci'   // timer/SCM builds without parameters
+                    // A job NAMED after an action always runs that action (the 4
+                    // one-click jobs made by jenkins/local/create-jobs.sh); any
+                    // other job uses the ACTION parameter (default: ci).
+                    def jobAction = env.JOB_NAME.tokenize('/').last()
+                    def a = (jobAction in ACTIONS) ? jobAction : (params.ACTION ?: 'ci')
+                    env.RUN_ACTION = a
                     echo "ACTION=${a}  AUTO_APPROVE=${params.AUTO_APPROVE}"
                     def needed = []
                     if (a != 'ci') { needed += ['aws-credentials', 'cv-platform-tfvars'] }
@@ -119,7 +130,7 @@ pipeline {
         }
 
         stage('CI') {
-            when { expression { (params.ACTION ?: 'ci') == 'ci' } }
+            when { expression { env.RUN_ACTION == 'ci' } }
             stages {
                 stage('Terraform fmt + validate') {
                     agent {
@@ -153,7 +164,7 @@ pipeline {
                     steps {
                         sh '''
                             set -eu
-                            pip install -q --disable-pip-version-check ansible-core==2.17.7
+                            pip install -q --disable-pip-version-check --retries 10 --timeout 60 ansible-core==2.17.7
                             # Work on a scratch copy: the checks need placeholder
                             # inventory/vault files that must never land in the workspace.
                             rm -rf /tmp/ansible-check && cp -r ansible /tmp/ansible-check
@@ -183,7 +194,7 @@ pipeline {
                             mkdir -p test-results
                             for svc in backend worker; do
                               echo "== ${svc} =="
-                              pip install -q --disable-pip-version-check -r "app/${svc}/requirements.txt" pytest
+                              pip install -q --disable-pip-version-check --retries 10 --timeout 60 -r "app/${svc}/requirements.txt" pytest
                               (cd "app/${svc}" && python -m pytest -q --junitxml="../../test-results/${svc}.xml")
                             done
                         '''
@@ -294,7 +305,7 @@ pipeline {
         stage('Terraform plan') {
             when {
                 beforeAgent true
-                expression { params.ACTION in ['plan', '1-create-ec2', '2-remove-ec2'] }
+                expression { env.RUN_ACTION in ['plan', '1-create-ec2', '2-remove-ec2'] }
             }
             agent { docker { image "${TF_IMAGE}"; args '--entrypoint='; reuseNode true } }
             steps {
@@ -302,7 +313,7 @@ pipeline {
                     withAws {
                         sh TF_INIT + '''
                             set -eu
-                            [ "$ACTION" = 2-remove-ec2 ] && MODE=-destroy || MODE=
+                            [ "$RUN_ACTION" = 2-remove-ec2 ] && MODE=-destroy || MODE=
                             terraform -chdir=terraform plan -input=false -no-color -lock-timeout=5m $MODE \\
                               -var-file="$TFVARS" -var enable_ec2_stack=true -var enable_eks=false \\
                               -out=tfplan
@@ -315,11 +326,11 @@ pipeline {
         }
 
         stage('Approve') {
-            when { expression { params.ACTION in ['1-create-ec2', '2-remove-ec2'] && !params.AUTO_APPROVE } }
+            when { expression { env.RUN_ACTION in ['1-create-ec2', '2-remove-ec2'] && !params.AUTO_APPROVE } }
             steps {
                 timeout(time: 30, unit: 'MINUTES') {
-                    input message: "${params.ACTION}: review the Terraform plan above (tfplan.txt under Build Artifacts). Proceed?",
-                          ok: "Yes - ${params.ACTION}"
+                    input message: "${env.RUN_ACTION}: review the Terraform plan above (tfplan.txt under Build Artifacts). Proceed?",
+                          ok: "Yes - ${env.RUN_ACTION}"
                 }
             }
         }
@@ -327,7 +338,7 @@ pipeline {
         stage('Terraform apply') {
             when {
                 beforeAgent true
-                expression { params.ACTION in ['1-create-ec2', '2-remove-ec2'] }
+                expression { env.RUN_ACTION in ['1-create-ec2', '2-remove-ec2'] }
             }
             agent { docker { image "${TF_IMAGE}"; args '--entrypoint='; reuseNode true } }
             steps {
@@ -344,7 +355,7 @@ pipeline {
             when {
                 beforeAgent true
                 // 1-create-ec2 too: after 22:00 the servers may be stopped by the schedule.
-                expression { params.ACTION in ['1-create-ec2', '3-start-ec2'] }
+                expression { env.RUN_ACTION in ['1-create-ec2', '3-start-ec2'] }
             }
             agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
@@ -355,7 +366,7 @@ pipeline {
         stage('Ansible -> EC2 (SSH 22)') {
             when {
                 beforeAgent true
-                expression { params.ACTION == '1-create-ec2' }
+                expression { env.RUN_ACTION == '1-create-ec2' }
             }
             agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
@@ -386,7 +397,7 @@ pipeline {
         stage('Stop EC2') {
             when {
                 beforeAgent true
-                expression { params.ACTION == '4-stop-ec2' }
+                expression { env.RUN_ACTION == '4-stop-ec2' }
             }
             agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
@@ -410,7 +421,7 @@ pipeline {
             cleanWs()
         }
         success {
-            echo "ACTION=${params.ACTION} OK"
+            echo "${env.RUN_ACTION} OK"
         }
     }
 }
