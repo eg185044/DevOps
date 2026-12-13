@@ -363,7 +363,7 @@ pipeline {
             }
             agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
-                script { withAws { sh './scripts/ec2-power.sh start' } }
+                script { withAws { sh 'bash ./scripts/ec2-power.sh start' } }
             }
         }
 
@@ -386,7 +386,7 @@ pipeline {
                         install -m 600 "$VAULT_SECRETS_FILE" ansible/group_vars/secrets-vault.yml
                         SKIP_TERRAFORM=1 TF_OUTPUT_DIR="$WORKSPACE/.tfout" \\
                         SSH_EXTRA_OPTS="-o UserKnownHostsFile=$WORKSPACE/.known_hosts" \\
-                          ./scripts/bootstrap_all.sh 2>&1 | tee ansible-deploy.txt
+                          bash ./scripts/bootstrap_all.sh 2>&1 | tee ansible-deploy.txt
                     '''
                 }
             }
@@ -405,7 +405,7 @@ pipeline {
             }
             agent { dockerfile { dir 'ci/tools'; args '--entrypoint='; reuseNode true } }
             steps {
-                script { withAws { sh './scripts/ec2-power.sh stop' } }
+                script { withAws { sh 'bash ./scripts/ec2-power.sh stop' } }
             }
         }
     }
