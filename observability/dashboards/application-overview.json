@@ -105,7 +105,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "expr": "sum(rate(backend_http_request_errors_total[5m])) by (endpoint)", "legendFormat": "{{endpoint}}" }
+        { "expr": "sum(rate(backend_http_request_errors_total[5m])) by (endpoint) or vector(0)", "legendFormat": "{{endpoint}}" }
       ],
       "fieldConfig": { "defaults": { "unit": "reqps", "color": { "fixedColor": "red", "mode": "fixed" } } }
     },

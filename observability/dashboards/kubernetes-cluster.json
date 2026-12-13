@@ -29,7 +29,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "count(kube_node_status_condition{condition=\"Ready\", status=\"true\"} == 0) + count(kube_node_status_condition{condition=~\"MemoryPressure|DiskPressure|PIDPressure\", status=\"true\"} == 1)",
+          "expr": "(count(kube_node_status_condition{condition=\"Ready\", status=\"true\"} == 0) or vector(0)) + (count(kube_node_status_condition{condition=~\"MemoryPressure|DiskPressure|PIDPressure\", status=\"true\"} == 1) or vector(0))",
           "legendFormat": "not-ready-or-pressure"
         }
       ],
@@ -82,7 +82,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
         {
-          "expr": "1 - (node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"})",
+          "expr": "max by (instance) (1 - (node_filesystem_avail_bytes{mountpoint=~\"/|/var\"} / node_filesystem_size_bytes{mountpoint=~\"/|/var\"}))",
           "legendFormat": "{{instance}}"
         }
       ],
@@ -111,7 +111,7 @@
       "description": "Sustained throttling with headroom in the CPU-usage panel on Application Overview usually means the CPU *limit* (not node capacity) is the bottleneck - see k8s/helm/cv-platform's resources.limits.",
       "targets": [
         {
-          "expr": "sum(rate(container_cpu_cfs_throttled_seconds_total{namespace=~\"devops-app.*\"}[5m])) by (namespace, pod)",
+          "expr": "sum(rate(container_cpu_cfs_throttled_seconds_total{namespace=~\"devops-app.*\"}[5m])) by (namespace, pod) or vector(0)",
           "legendFormat": "{{namespace}}/{{pod}}"
         }
       ]

@@ -85,6 +85,7 @@ for f in observability/dashboards/*.json; do
   # this script is re-run against a ConfigMap that already has it - avoids
   # any doubt about kubectl label's flag/stdin ordering.
   kubectl label configmap "grafana-dashboard-${name}" -n observability grafana_dashboard=1 --overwrite
+  kubectl annotate configmap "grafana-dashboard-${name}" -n observability grafana_folder="CV Platform" --overwrite
 done
 
 echo ""

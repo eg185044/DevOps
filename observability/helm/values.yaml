@@ -103,6 +103,11 @@ grafana:
   persistence:
     enabled: false
 
+  # Landing page = the one-page Platform Health dashboard.
+  grafana.ini:
+    dashboards:
+      default_home_dashboard_path: "/tmp/dashboards/CV Platform/platform-health.json"
+
   resources:
     requests: { cpu: "100m", memory: "256Mi" }
     limits: { cpu: "500m", memory: "512Mi" }
@@ -121,8 +126,15 @@ grafana:
       labelValue: "1"
       searchNamespace: ALL
       folder: /tmp/dashboards
+      # Two folders instead of one flat list of ~30: our dashboards get
+      # grafana_folder="CV Platform" (install-observability.sh step 7), the
+      # chart's built-in ones get the annotation below.
+      folderAnnotation: grafana_folder
+      annotations:
+        grafana_folder: "Kubernetes (built-in)"
       provider:
         allowUiUpdates: false   # UI edits to a provisioned dashboard are discarded on next sync - Git is the only source of truth
+        foldersFromFilesStructure: true
     datasources:
       enabled: true   # chart default; kept explicit. Provisions the Prometheus + Alertmanager datasources automatically.
 
