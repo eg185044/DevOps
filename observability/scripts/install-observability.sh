@@ -74,6 +74,8 @@ kubectl apply -f observability/alerts/
 echo "==> 7/7  Grafana dashboards (provisioned as labeled ConfigMaps - see observability/README.md)"
 for f in observability/dashboards/*.json; do
   name="$(basename "$f" .json)"
+  # ec2-grafana-cloud.json is for Grafana Cloud (import with ${DS_PROMETHEUS}), not in-cluster Grafana
+  case "$name" in ec2-*) continue ;; esac
   kubectl create configmap "grafana-dashboard-${name}" \
     --namespace observability \
     --from-file="${name}.json=${f}" \

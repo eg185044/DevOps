@@ -252,9 +252,15 @@ below) - the SLO threshold is defined in exactly one place, not three.
 
 ## Dashboards
 
-Three dashboards, each answering a specific operational question (not
+Four dashboards, each answering a specific operational question (not
 just "a collection of panels"), each provisioned from a JSON file in
 `dashboards/` via Grafana's ConfigMap sidecar - no manual import, ever:
+
+0. **Platform Health** (`platform-health.json`) - "is everything OK right
+   now?" on one page: UP/DOWN per scrape target, availability vs the 99%
+   SLO, p95 latency, firing alerts, available-vs-desired replicas, ready
+   pods per namespace (app / jenkins / argocd / observability), request vs
+   5xx rate, container restarts, node CPU/memory.
 
 1. **Application Overview** (`application-overview.json`) - traffic,
    errors, p50/p95/p99 latency, availability, running version, CPU/memory
