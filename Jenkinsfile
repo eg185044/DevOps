@@ -314,8 +314,17 @@ pipeline {
                         sh TF_INIT + '''
                             set -eu
                             [ "$RUN_ACTION" = 2-remove-ec2 ] && MODE=-destroy || MODE=
+                            # SSH (and the EKS API) are open only to ONE IP: the public IP
+                            # Jenkins runs behind right now. Home IPs change, so detect it on
+                            # every run instead of trusting the value saved in tfvars.
+                            MYIP="$(wget -qO- -T 10 https://checkip.amazonaws.com | tr -d '[:space:]' || true)"
+                            if echo "$MYIP" | grep -Eq '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$'; then
+                              echo "allowed_ssh_cidr = $MYIP/32 (detected)"; CIDR="-var allowed_ssh_cidr=$MYIP/32"
+                            else
+                              echo "WARNING: could not detect the public IP - using allowed_ssh_cidr from tfvars"; CIDR=
+                            fi
                             terraform -chdir=terraform plan -input=false -no-color -lock-timeout=5m $MODE \\
-                              -var-file="$TFVARS" -var enable_ec2_stack=true -var enable_eks=false \\
+                              -var-file="$TFVARS" -var enable_ec2_stack=true -var enable_eks=false $CIDR \\
                               -out=tfplan
                             terraform -chdir=terraform show -no-color tfplan > tfplan.txt
                         '''

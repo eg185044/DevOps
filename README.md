@@ -407,7 +407,7 @@ Update (every variable is described in `terraform/variables.tf`):
 | `aws_region` | `eu-north-1` | |
 | `key_name` | `glikerez-eu-north-1` | AWS key pair name Terraform creates |
 | `ssh_public_key` | contents of `~/.ssh/glikerez-eu-north-1.pub` | Terraform registers the key pair for you |
-| `allowed_ssh_cidr` | `1.2.3.4/32` | your IP (`curl https://checkip.amazonaws.com`); SSH + EKS API allow-list |
+| `allowed_ssh_cidr` | `1.2.3.4/32` | your IP (`curl https://checkip.amazonaws.com`); SSH + EKS API allow-list. Jenkins runs override it with the IP detected at run time, so a changed home IP never locks you out |
 | `sns_email` | `you@example.com` | confirm the subscription e-mail AWS sends |
 | `db_username` / `db_password` | | password is `sensitive`, never printed |
 | `instance_type` | `t3.micro` | |
