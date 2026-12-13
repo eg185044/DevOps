@@ -1,0 +1,39 @@
+# PATH B on a laptop cluster (Docker Desktop / kind): ArgoCD PULLS
+# k8s/helm/cv-platform from GitHub and keeps the cluster equal to Git.
+#
+#   Git repo (k8s/helm/) <--- ArgoCD sync (pull) ---> Kubernetes (Pods / Services)
+#
+# Same release/namespace/values as scripts/local-up.sh (cv-platform in
+# devops-app-dev, values-dev + values-local), so ArgoCD adopts what
+# local-up.sh deployed instead of creating a second copy. Images are the
+# :local ones local-up.sh builds; the DB Secret + throwaway Postgres also
+# come from local-up.sh (the chart never owns secrets).
+#
+# Installed by scripts/argocd-up.sh. On EKS use cv-platform-dev / -prod.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cv-platform-local
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/eg185044/DevOps.git
+    targetRevision: main
+    path: k8s/helm/cv-platform
+    helm:
+      releaseName: cv-platform
+      valueFiles:
+        - values-dev.yaml
+        - values-local.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: devops-app-dev
+  syncPolicy:
+    automated:
+      selfHeal: true   # kubectl edits are reverted to what Git says
+      prune: true      # resources removed from Git are removed from the cluster
+    syncOptions:
+      - RespectIgnoreDifferences=true
